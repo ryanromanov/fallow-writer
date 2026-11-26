@@ -14,9 +14,21 @@ fi
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
+# The result bundle goes to a fixed path, so CI can keep it when a run fails (xcodebuild
+# refuses to overwrite one).
+result=.build/ios-tests.xcresult
+rm -rf "$result"
 status=0
 xcodebuild test -scheme FallowTouch -destination "$destination" \
-    -derivedDataPath .build/xcode > "$log" 2>&1 || status=$?
+    -derivedDataPath .build/xcode -resultBundlePath "$result" > "$log" 2>&1 || status=$?
 # Shows the tests' own output, errors and the result, not the build's chatter.
 grep -E '^[◇✔✘↳]|error:|\*\* TEST' "$log"
+if [ "$status" -ne 0 ]; then
+    # A failure with every test passing, or a test host that died, says why only outside the
+    # lines above: crashes, restarts after a timeout, failing tests, the end of the log.
+    echo "--- xcodebuild exited $status; what it said about why ---"
+    grep -iE 'crash|unexpected exit|restarting|timed out|timeout|Failing tests|Testing failed|Test session results|\.xcresult|signal|Fatal error' "$log" | head -40
+    echo "--- end of the log ---"
+    tail -40 "$log"
+fi
 exit "$status"

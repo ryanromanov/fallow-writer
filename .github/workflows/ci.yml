@@ -67,6 +67,15 @@ jobs:
       - name: Test
         run: scripts/test-ios.sh
 
+      # When the tests stall or the host dies, the result bundle says why.
+      - name: Keep the test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-test-results
+          path: .build/ios-tests.xcresult
+          retention-days: 14
+
       # A device build, unsigned, checks the app itself compiles for iPhone and iPad.
       - name: Build the app
         run: |
