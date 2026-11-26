@@ -6,7 +6,7 @@ import Testing
 /// The writing screen: its layout, status line, fading controls, letters and shortcuts.
 @Suite @MainActor struct WriterScreenTests {
     func screen(_ settings: WriterSettings = freshSettings()) -> (WriterViewController, UIWindow) {
-        let controller = WriterViewController(settings: settings)
+        let controller = WriterViewController(settings: settings, hintDefaults: quietHintDefaults())
         let window = onScreen(controller.view)
         return (controller, window)
     }

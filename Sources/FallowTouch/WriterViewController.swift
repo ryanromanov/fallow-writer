@@ -37,13 +37,18 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
 
     /// Links under the choices in the Scene and Sound panel.
     private let panelLinks: [PanelLink]
+    /// The line about swiping, shown once the first time Fallow opens.
+    private let firstRunHint: FirstRunHint
+    private(set) var hintLabel: HintLabel?
+    private var hintSchedule: DispatchWorkItem?
 
     public init(settings: WriterSettings = .shared, library: Library = .shared, sound: SoundEngine = .shared,
-                panelLinks: [PanelLink] = []) {
+                panelLinks: [PanelLink] = [], hintDefaults: UserDefaults = .standard) {
         self.settings = settings
         self.library = library
         self.sound = sound
         self.panelLinks = panelLinks
+        self.firstRunHint = FirstRunHint(defaults: hintDefaults)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -164,6 +169,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         #if DEBUG
         typeDemoText()
         #endif
+        showFirstRunHint()
     }
 
     public override func viewDidDisappear(_ animated: Bool) {
@@ -238,6 +244,8 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
 
     public func textViewDidChange(_ textView: UITextView) {
         fader.typed()
+        // Writing takes the hint away, or keeps it from appearing this time.
+        dismissHint()
         // Writing again means you're done with the panel.
         if presentedViewController is UIHostingController<AtmospherePanel> { dismiss(animated: true) }
         if let range = typedLetter {
@@ -299,6 +307,8 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
 
     @objc private func swiped(_ swipe: TwoFingerSwipe) {
         guard swipe.state == .ended, let direction = swipe.direction else { return }
+        // Someone who swipes needs no hint about it, now or later.
+        dismissHint(markingDone: true)
         switch direction {
         case .left: cycleScene(by: 1)
         case .right: cycleScene(by: -1)
@@ -578,6 +588,11 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.nextScene() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.nextAmbient() }
         }
+        // FALLOW_DEMO_HINT shows the first-run hint again; FALLOW_DEMO_TIPS opens the tips.
+        if environment["FALLOW_DEMO_HINT"] != nil { firstRunHint.reset() }
+        if environment["FALLOW_DEMO_TIPS"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.presentTips() }
+        }
         if environment["FALLOW_DEMO_PANEL"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.showAtmospherePanel() }
         }
@@ -623,7 +638,9 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     /// Shows the scene and sound panel as a popover from the speaker button, on iPhone too.
     private func showAtmospherePanel() {
         fader.show()
-        let panel = UIHostingController(rootView: AtmospherePanel(model: AtmosphereModel(settings: settings, library: library), links: panelLinks))
+        let tips = PanelLink(title: "Tips") { [weak self] in self?.showTips() }
+        let panel = UIHostingController(rootView: AtmospherePanel(
+            model: AtmosphereModel(settings: settings, library: library), links: [tips] + panelLinks))
         panel.modalPresentationStyle = .popover
         panel.preferredContentSize = panel.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
         if let popover = panel.popoverPresentationController {
@@ -632,6 +649,80 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
             popover.delegate = self
         }
         present(panel, animated: true)
+    }
+
+    // MARK: Tips and the first-run hint
+
+    /// Closes the panel, then shows the tips as a sheet.
+    private func showTips() {
+        dismiss(animated: true) { [weak self] in self?.presentTips() }
+    }
+
+    /// The tips as a sheet, tall enough to show them all.
+    func presentTips() {
+        guard presentedViewController == nil else { return }
+        dismissHint()
+        let view = TipsView(
+            settings: settings,
+            tips: Tips.all(device: Tips.deviceName, inICloud: DocumentPlace.cloudFolder != nil)
+        ) { [weak self] in self?.dismiss(animated: true) { self?.textView.becomeFirstResponder() } }
+        let page = UIHostingController(rootView: view)
+        // The sheet's own background, since it isn't presented from SwiftUI.
+        page.view.backgroundColor = Palette.page
+        page.modalPresentationStyle = .pageSheet
+        page.presentationController?.delegate = self
+        if let sheet = page.sheetPresentationController {
+            sheet.detents = [.large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(page, animated: true)
+    }
+
+    public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        textView.becomeFirstResponder()
+    }
+
+    /// Shows the swipe hint once, a moment after Fallow first opens: it fades in, stays a few
+    /// seconds and fades out. Swiping or typing takes it away sooner. It counts as shown from
+    /// the moment it appears, so it never comes back.
+    func showFirstRunHint(after delay: TimeInterval = 1.5, staying duration: TimeInterval = 6) {
+        guard firstRunHint.isNeeded, hintLabel == nil, hintSchedule == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            hintSchedule = nil
+            guard firstRunHint.isNeeded, presentedViewController == nil else { return }
+            firstRunHint.markDone()
+            let label = HintLabel()
+            label.text = FirstRunHint.text
+            label.font = settings.chromeFont(size: 14)
+            label.alpha = 0
+            label.isAccessibilityElement = true
+            label.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                label.bottomAnchor.constraint(equalTo: statusLabel.topAnchor, constant: -18),
+                label.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
+            ])
+            hintLabel = label
+            UIView.animate(withDuration: 0.8) { label.alpha = 1 }
+            let end = DispatchWorkItem { [weak self] in self?.dismissHint() }
+            hintSchedule = end
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: end)
+        }
+        hintSchedule = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Fades the hint out, or stops it from appearing this time. A hint that never appeared
+    /// comes at a later launch, unless `markingDone` says it's no longer needed.
+    func dismissHint(markingDone: Bool = false) {
+        if markingDone { firstRunHint.markDone() }
+        hintSchedule?.cancel()
+        hintSchedule = nil
+        guard let label = hintLabel else { return }
+        hintLabel = nil
+        UIView.animate(withDuration: 0.5, animations: { label.alpha = 0 }) { _ in label.removeFromSuperview() }
     }
 
     public func adaptivePresentationStyle(for controller: UIPresentationController,
