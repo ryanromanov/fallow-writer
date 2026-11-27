@@ -42,6 +42,11 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     private(set) var hintLabel: HintLabel?
     private var hintSchedule: DispatchWorkItem?
 
+    #if DEBUG
+    /// The title in the status line for a passage shown by `FALLOW_DEMO_DOCUMENT`.
+    private var demoTitle: String?
+    #endif
+
     public init(settings: WriterSettings = .shared, library: Library = .shared, sound: SoundEngine = .shared,
                 panelLinks: [PanelLink] = [], hintDefaults: UserDefaults = .standard) {
         self.settings = settings
@@ -568,7 +573,11 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     private func updateStatus() {
         // A choice being announced keeps the status line until it's done.
         if let pendingAnnouncement, !pendingAnnouncement.isCancelled { return }
-        statusLabel.text = WordCounter.status(name: file?.name ?? "Untitled", words: WordCounter.words(in: textView.text))
+        var name = file?.name ?? "Untitled"
+        #if DEBUG
+        if let demoTitle { name = demoTitle }
+        #endif
+        statusLabel.text = WordCounter.status(name: name, words: WordCounter.words(in: textView.text))
     }
 
     @objc private func settingsDidChange() { applySettings() }
@@ -587,6 +596,24 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         if environment["FALLOW_DEMO_CYCLE"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.nextScene() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.nextAmbient() }
+        }
+        // FALLOW_DEMO_DOCUMENT shows a passage at once, titled by FALLOW_DEMO_TITLE and saved
+        // nowhere, for screenshots; FALLOW_DEMO_TYPING fades the controls as typing does.
+        if let passage = environment["FALLOW_DEMO_DOCUMENT"] {
+            demoTitle = environment["FALLOW_DEMO_TITLE"]
+            show(passage)
+            if environment["FALLOW_DEMO_TYPING"] != nil { fader.typed() }
+        }
+        // FALLOW_DEMO_NO_KEYBOARD keeps the on-screen keyboard away, and the iPad's bar of
+        // suggestions and buttons, leaving the insertion point.
+        if environment["FALLOW_DEMO_NO_KEYBOARD"] != nil {
+            textView.inputView = UIView()
+            textView.inputAssistantItem.leadingBarButtonGroups = []
+            textView.inputAssistantItem.trailingBarButtonGroups = []
+            textView.autocorrectionType = .no
+            textView.spellCheckingType = .no
+            textView.inlinePredictionType = .no
+            textView.reloadInputViews()
         }
         // FALLOW_DEMO_HINT shows the first-run hint again; FALLOW_DEMO_TIPS opens the tips.
         if environment["FALLOW_DEMO_HINT"] != nil { firstRunHint.reset() }
