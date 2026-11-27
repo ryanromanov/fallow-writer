@@ -22,7 +22,7 @@ enum Tips {
             Tip(title: "Scenes and sounds",
                 text: "Swipe with two fingers. Left or right changes the scene; up or down changes the ambient sound."),
             Tip(title: "Keyboard clicks",
-                text: "Fallow plays its own keystroke sounds. To turn off the keyboard’s clicks, go to Settings › Sounds & Haptics › Keyboard Feedback. The Silent switch mutes Fallow."),
+                text: "Fallow plays its own keystroke sounds. To turn off the keyboard’s clicks, go to Settings › Sounds & Haptics › Keyboard Feedback. Silent mode mutes Fallow."),
             Tip(title: "With a keyboard",
                 text: "⌘N new document, ⌘O open, ⌘P print. Hold Control and ⌘, then press the arrow keys to change scene and sound, or S for the Scene and Sound panel."),
         ]
