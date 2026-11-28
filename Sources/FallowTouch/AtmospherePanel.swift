@@ -46,9 +46,21 @@ struct AtmospherePanel: View {
         let isLocked: Bool
     }
 
+    /// The panel as tall as it likes, then closer together where the screen is short (a smaller
+    /// iPhone with the keyboard up), and scrolling if even that doesn't fit. Without these the
+    /// footnote is cut off.
     var body: some View {
         let _ = model.revision
-        VStack(alignment: .leading, spacing: 18) {
+        ViewThatFits(in: .vertical) {
+            content(spacing: 18)
+            content(spacing: 12)
+            ScrollView { content(spacing: 12) }
+        }
+        .frame(width: 320)
+    }
+
+    private func content(spacing: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: spacing) {
             section("Scene") {
                 choices(sceneOptions, chosen: library.resolvedSceneID(settings.sceneChoice)) { id in
                     if let id { library.chooseScene(id, in: settings) }
@@ -74,6 +86,7 @@ struct AtmospherePanel: View {
             Text("Sounds best with headphones, and with keyboard sound off in Settings › Sounds & Haptics")
                 .font(Font(settings.chromeFont(size: 12)).italic())
                 .foregroundStyle(Color(Palette.secondary))
+                .fixedSize(horizontal: false, vertical: true)
             if !links.isEmpty {
                 HStack(spacing: 16) {
                     ForEach(Array(links.enumerated()), id: \.offset) { _, link in
@@ -85,7 +98,7 @@ struct AtmospherePanel: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 18)
+        .padding(.vertical, spacing)
         .frame(width: 320, alignment: .leading)
     }
 

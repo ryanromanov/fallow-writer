@@ -105,5 +105,18 @@ import Testing
         }
         #expect(height([PanelLink(title: "Help", action: {})]) > height([]) + 10)
     }
+
+    /// Where there's little room, as with the keyboard up on a smaller iPhone, the panel takes
+    /// only what there is, so that nothing in it is squeezed.
+    @Test func panelFitsAShortScreen() {
+        let model = AtmosphereModel(settings: freshSettings(), library: .shared)
+        let panel = UIHostingController(rootView: AtmospherePanel(model: model))
+        func height(in room: CGFloat) -> CGFloat {
+            panel.sizeThatFits(in: CGSize(width: 320, height: room)).height
+        }
+        let full = height(in: .greatestFiniteMagnitude)
+        #expect(height(in: full - 15) <= full - 15)
+        #expect(height(in: 200) <= 200)
+    }
 }
 #endif

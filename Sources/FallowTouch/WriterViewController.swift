@@ -669,10 +669,13 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         let panel = UIHostingController(rootView: AtmospherePanel(
             model: AtmosphereModel(settings: settings, library: library), links: [tips] + panelLinks))
         panel.modalPresentationStyle = .popover
+        // The popover paints the background, so that its tail matches the rest of it.
+        panel.view.backgroundColor = .clear
         panel.preferredContentSize = panel.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
         if let popover = panel.popoverPresentationController {
             popover.sourceView = soundButton
             popover.permittedArrowDirections = [.down]
+            popover.backgroundColor = .systemBackground
             popover.delegate = self
         }
         present(panel, animated: true)
