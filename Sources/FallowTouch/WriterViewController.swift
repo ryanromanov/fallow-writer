@@ -72,6 +72,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         textView.tintColor = Palette.caret
         textView.hideUnderlineButton()
         letters = LetterAnimator(textView: textView)
+        matchScene()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: WriterViewController, _) in
             controller.letters.finishAll()
         }
@@ -553,6 +554,16 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         }
     }
 
+    /// A night-only scene turns the writing screen dark, text and all; otherwise it follows the
+    /// device. Set on the view: SwiftUI, which hosts this controller, sets the controller's own
+    /// style from the device's and would undo it there.
+    private func matchScene() {
+        let style: UIUserInterfaceStyle = library.isNightOnly(settings.sceneChoice) ? .dark : .unspecified
+        guard view.overrideUserInterfaceStyle != style else { return }
+        letters.finishAll()
+        view.overrideUserInterfaceStyle = style
+    }
+
     private func applySettings() {
         letters.finishAll()
         let attributes: [NSAttributedString.Key: Any] = [
@@ -565,6 +576,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         textView.typingAttributes = attributes
         textView.selectedRange = selection
         statusLabel.font = settings.chromeFont(size: 12)
+        matchScene()
         sceneView.choice = settings.sceneChoice
         view.setNeedsLayout()
         if settings.typewriterScrolling { centerInsertionPoint(animated: false) }
@@ -582,7 +594,10 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
 
     @objc private func settingsDidChange() { applySettings() }
 
-    @objc private func libraryDidChange() { sceneView.libraryChanged() }
+    @objc private func libraryDidChange() {
+        matchScene()
+        sceneView.libraryChanged()
+    }
 
     #if DEBUG
     /// Types `FALLOW_DEMO_TEXT` a letter at a time, the way the keyboard does (asking the
@@ -592,10 +607,20 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     /// and sound panel, `FALLOW_DEMO_CYCLE` steps the scene and ambient sound, and `FALLOW_DEMO_BOLD` and `FALLOW_DEMO_EXPORT` try bold and export.
     private func typeDemoText() {
         let environment = ProcessInfo.processInfo.environment
-        // FALLOW_DEMO_CYCLE steps the scene and the ambient sound, as ⌃⌘→ and ⌃⌘↓ do.
-        if environment["FALLOW_DEMO_CYCLE"] != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.nextScene() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.nextAmbient() }
+        // FALLOW_DEMO_CYCLE steps the scene and the ambient sound, as ⌃⌘→ and ⌃⌘↓ do. Set to
+        // scene ids ("rain.city,rain.streets"), it shows each in turn, 3 s apart, instead.
+        if let cycle = environment["FALLOW_DEMO_CYCLE"] {
+            let ids = cycle.split(separator: ",").map(String.init).filter { id in library.scenes.contains { $0.id == id } }
+            if ids.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.nextScene() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.nextAmbient() }
+            }
+            for (index, id) in ids.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3 * Double(index)) { [weak self] in
+                    guard let self else { return }
+                    library.chooseScene(id, in: settings)
+                }
+            }
         }
         // FALLOW_DEMO_DOCUMENT shows a passage at once, titled by FALLOW_DEMO_TITLE and saved
         // nowhere, for screenshots; FALLOW_DEMO_TYPING fades the controls as typing does.

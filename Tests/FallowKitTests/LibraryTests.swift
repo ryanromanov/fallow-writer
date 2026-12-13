@@ -36,6 +36,22 @@ final class TestAccess: PackAccess {
         return (library, access)
     }
 
+    /// A night-only scene darkens its window only once it can be shown.
+    @Test func nightOnlyNeedsItsPack() {
+        let night = Scenery(id: "night", title: "Night", night: Self.sample.dark)
+        #expect(night.nightOnly && night.light == night.dark)
+        #expect(!Self.sample.nightOnly)
+        let library = Library()
+        let access = TestAccess()
+        library.access = access
+        library.register(Pack(id: "nights", title: "Nights", scenes: [night]))
+        #expect(!library.isNightOnly("night"))
+        access.unlocked.insert("nights")
+        #expect(library.isNightOnly("night"))
+        #expect(!library.isNightOnly("paper"))
+        #expect(!library.isNightOnly(Library.driftID))
+    }
+
     /// Earlier versions saved these ids; they must keep meaning the same things.
     @Test func builtInIDsNeverChange() {
         let library = Library()

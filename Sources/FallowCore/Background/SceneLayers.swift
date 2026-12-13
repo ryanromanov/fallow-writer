@@ -84,7 +84,9 @@ package final class SceneLayers {
             // Drift sets out from the scene on screen, so choosing it changes nothing at first.
             // Repainted in the other appearance, it keeps where it set out from.
             if let before, before != choice { driftStart = before }
-            scenes = Self.rotated(library.driftScenes, toStartAt: driftStart)
+            // Night-only scenes would show their unused light palette, so light Drift skips them.
+            let drifting = library.driftScenes.filter { dark || !$0.nightOnly }
+            scenes = Self.rotated(drifting.isEmpty ? [BuiltIn.paper] : drifting, toStartAt: driftStart)
         }
         let palettes = scenes.map { $0.palette(dark: dark) }
         CATransaction.begin()

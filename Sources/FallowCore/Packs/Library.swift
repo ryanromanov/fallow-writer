@@ -1,7 +1,7 @@
 import Foundation
 
 /// A scene behind the text: a light and a dark palette, so Fallow keeps following the Mac's
-/// appearance.
+/// appearance. A night-only scene instead turns its window dark while it shows.
 public struct Scenery {
     /// Stable and saved in user defaults: never change one once it has shipped.
     public let id: String
@@ -10,13 +10,23 @@ public struct Scenery {
     public let dark: ScenePalette
     /// Something moving over the colors, or nil for a still scene.
     public let motion: SceneMotion?
+    /// Shown only at night: while it's chosen, its window is dark (text included) even in light
+    /// mode, and Drift leaves it out in light mode. Its `light` palette is never shown.
+    public let nightOnly: Bool
 
-    public init(id: String, title: String, light: ScenePalette, dark: ScenePalette, motion: SceneMotion? = nil) {
+    public init(id: String, title: String, light: ScenePalette, dark: ScenePalette, motion: SceneMotion? = nil,
+                nightOnly: Bool = false) {
         self.id = id
         self.title = title
         self.light = light
         self.dark = dark
         self.motion = motion
+        self.nightOnly = nightOnly
+    }
+
+    /// A night-only scene, with its one palette.
+    public init(id: String, title: String, night: ScenePalette, motion: SceneMotion? = nil) {
+        self.init(id: id, title: title, light: night, dark: night, motion: motion, nightOnly: true)
     }
 
     public func palette(dark isDark: Bool) -> ScenePalette { isDark ? dark : light }
@@ -154,6 +164,9 @@ public final class Library {
     }
 
     /// The scene to show for a saved id, or Fallow's default. Nil means Drift.
+    /// Whether a saved id shows a night-only scene, so its window should be dark.
+    public func isNightOnly(_ id: String) -> Bool { scene(for: id)?.nightOnly ?? false }
+
     package func scene(for id: String) -> Scenery? {
         if id == Self.driftID { return nil }
         return scenes.first { $0.id == id && isAvailable(id) } ?? BuiltIn.paper

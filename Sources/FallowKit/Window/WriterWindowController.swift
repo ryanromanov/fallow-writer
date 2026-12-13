@@ -27,6 +27,7 @@ final class WriterWindowController: NSWindowController, NSWindowDelegate, NSText
         window.minSize = NSSize(width: 480, height: 360)
         window.contentView = writerView
         window.center()
+        Self.matchScene(window, settings.sceneChoice, in: writerView.backgroundView.library)
         super.init(window: window)
 
         window.delegate = self
@@ -49,7 +50,16 @@ final class WriterWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     /// A pack was added or unlocked: Drift may have new scenes, or a saved choice may now show.
-    @objc private func libraryDidChange() { writerView.backgroundView.libraryChanged() }
+    @objc private func libraryDidChange() {
+        if let window { Self.matchScene(window, settings.sceneChoice, in: writerView.backgroundView.library) }
+        writerView.backgroundView.libraryChanged()
+    }
+
+    /// A night-only scene turns the window dark, text and all; otherwise it follows the Mac.
+    private static func matchScene(_ window: NSWindow, _ choice: String, in library: Library) {
+        let appearance = library.isNightOnly(choice) ? NSAppearance(named: .darkAqua) : nil
+        if window.appearance != appearance { window.appearance = appearance }
+    }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -132,6 +142,7 @@ final class WriterWindowController: NSWindowController, NSWindowDelegate, NSText
     @objc private func settingsDidChange() {
         updateSoundButton()
         writerView.statusLabel.font = settings.chromeFont(size: 11)
+        if let window { Self.matchScene(window, settings.sceneChoice, in: writerView.backgroundView.library) }
         writerView.backgroundView.choice = settings.sceneChoice
         writerView.textView.apply(settings)
         writerView.layoutColumn()

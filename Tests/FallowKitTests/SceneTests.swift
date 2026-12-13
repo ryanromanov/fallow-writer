@@ -108,6 +108,43 @@ struct TestMotion: SceneMotion {
         return (view, window)
     }
 
+    static let nightOnly = Scenery(id: "night", title: "Night", night: BuiltIn.dusk.dark, motion: TestMotion())
+
+    /// A night-only scene's light palette is never shown, so light-mode Drift leaves it out.
+    @Test func lightDriftSkipsNightOnlyScenes() {
+        let (view, window) = motionView()
+        view.library.register(Pack(id: "nights", title: "Nights", scenes: [Self.nightOnly]))
+        window.appearance = NSAppearance(named: .aqua)
+        view.choice = Library.driftID
+        #expect(view.motionLayers.count == 1)
+        window.appearance = NSAppearance(named: .darkAqua)
+        #expect(view.motionLayers.count == 2)
+    }
+
+    /// Choosing a night-only scene turns the window dark, text and all, and leaving it follows
+    /// the Mac again.
+    @Test func nightOnlySceneDarkensItsWindow() {
+        _ = NSApplication.shared
+        let name = "FallowNight-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        let settings = WriterSettings(defaults: defaults)
+        let controller = WriterWindowController(settings: settings)
+        let library = Library()
+        library.register(Pack(id: "nights", title: "Nights", scenes: [Self.nightOnly]))
+        library.access = { final class All: PackAccess {
+            func isUnlocked(_ pack: Pack) -> Bool { true }
+            func requestUnlock(_ pack: Pack) {}
+        }; return All() }()
+        controller.writerView.backgroundView.library = library
+        #expect(controller.window!.appearance == nil)
+        settings.sceneChoice = "night"
+        #expect(controller.window!.appearance?.name == .darkAqua)
+        #expect(controller.writerView.textView.effectiveAppearance.isDark)
+        settings.sceneChoice = "paper"
+        #expect(controller.window!.appearance == nil)
+    }
+
     @Test func motionPlaysOnlyForItsScene() {
         let (view, _) = motionView()
         #expect(view.motionLayers.isEmpty)
