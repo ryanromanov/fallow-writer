@@ -235,13 +235,18 @@ struct AtmospherePanel: View {
         Text(trialLine(trial, in: pack))
             .font(Font(settings.chromeFont(size: 12)).italic())
             .foregroundStyle(Color(Palette.caret))
-        // With the store's prices, buy the pack or everything here; until they come, offer it.
-        // Side by side where they fit, else one over the other.
+        // Unlock opens a menu: this pack or every pack, each with its price once the store
+        // gives it. Without a price, choosing it shows the offer instead.
         let price = prices[pack.id]
-        let unlock = Button {
-            if price?.pack != nil { library.access.buy(pack, everything: false) } else { library.access.requestUnlock(pack) }
+        Menu {
+            Button(price?.pack.map { "\(pack.title) · \($0)" } ?? pack.title) {
+                if price?.pack != nil { library.access.buy(pack, everything: false) } else { library.access.requestUnlock(pack) }
+            }
+            Button(price?.everything.map { "Everything · \($0)" } ?? "Everything") {
+                if price?.everything != nil { library.access.buy(pack, everything: true) } else { library.access.requestUnlock(pack) }
+            }
         } label: {
-            Text(price?.pack.map { "Unlock \(pack.title) · \($0)" } ?? "Unlock \(pack.title)")
+            Text("Unlock")
                 .font(Font(settings.chromeFont(size: 14)))
                 .foregroundStyle(Color(Palette.page))
                 .padding(.horizontal, 12)
@@ -249,21 +254,6 @@ struct AtmospherePanel: View {
                 .background(Color(Palette.text), in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        let everything = price?.everything.map { everything in
-            Button { library.access.buy(pack, everything: true) } label: {
-                Text("Everything · \(everything)")
-                    .font(Font(settings.chromeFont(size: 14)))
-                    .foregroundStyle(Color(Palette.text))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(Palette.text).opacity(0.45), lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-        }
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { unlock; everything }.fixedSize()
-            VStack(alignment: .leading, spacing: 10) { unlock; everything }
-        }
         .task(id: pack.id) {
             if let found = await library.access.prices(for: pack) { prices[pack.id] = found }
         }

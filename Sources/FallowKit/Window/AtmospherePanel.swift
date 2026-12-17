@@ -26,7 +26,6 @@ final class AtmospherePanel: NSViewController {
     let previews = NSStackView()
     let tryingLabel = NSTextField(labelWithString: "")
     let unlockButton = FilledButton()
-    let everythingButton = FilledButton(outlined: true)
     /// The shown pack's prices, once the store has them.
     private(set) var prices: PackPrices?
     private var headings: [(label: NSTextField, title: String)] = []
@@ -101,10 +100,8 @@ final class AtmospherePanel: NSViewController {
         previews.spacing = Self.previewSpacing
         previews.alignment = .top
         unlockButton.target = self
-        unlockButton.action = #selector(unlock)
-        everythingButton.target = self
-        everythingButton.action = #selector(unlockEverything)
-        let buying = NSStackView(views: [unlockButton, everythingButton])
+        unlockButton.action = #selector(showUnlockMenu)
+        let buying = NSStackView(views: [unlockButton])
         buying.orientation = .horizontal
         buying.spacing = 10
         buying.alignment = .centerY
@@ -242,14 +239,34 @@ final class AtmospherePanel: NSViewController {
         refresh()
     }
 
-    @objc private func unlock() {
+    /// Unlock opens a menu of the two ways to buy: this pack, or every pack. Each says its price
+    /// once the App Store gives it; without one, choosing it shows the offer instead.
+    func unlockMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let pack = NSMenuItem(title: prices?.pack.map { "\(shownPack.title) · \($0)" } ?? shownPack.title,
+                              action: #selector(unlockPack), keyEquivalent: "")
+        let everything = NSMenuItem(title: prices?.everything.map { "Everything · \($0)" } ?? "Everything",
+                                    action: #selector(unlockEverything), keyEquivalent: "")
+        for item in [pack, everything] {
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func showUnlockMenu() {
+        unlockMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: unlockButton.bounds.height + 4), in: unlockButton)
+    }
+
+    @objc private func unlockPack() {
         isOffering = true
         if prices?.pack != nil { library.access.buy(shownPack, everything: false) } else { library.access.requestUnlock(shownPack) }
     }
 
     @objc private func unlockEverything() {
         isOffering = true
-        library.access.buy(shownPack, everything: true)
+        if prices?.everything != nil { library.access.buy(shownPack, everything: true) } else { library.access.requestUnlock(shownPack) }
     }
 
     /// The system's serif (New York), for Fallow's own name and artwork.
@@ -313,16 +330,7 @@ final class AtmospherePanel: NSViewController {
         summaryLabel.font = settings.chromeFont(size: 13)
         tryingLabel.font = settings.chromeFont(size: 12, italic: true)
         unlockButton.font = settings.chromeFont(size: 13)
-        unlockButton.title = prices?.pack.map { "Unlock \(shownPack.title) · \($0)" } ?? "Unlock \(shownPack.title)"
-        everythingButton.isHidden = !locked || prices?.everything == nil
-        everythingButton.font = settings.chromeFont(size: 13)
-        everythingButton.title = "Everything · \(prices?.everything ?? "")"
-        // Side by side where they fit (a longer name or price may not), else one over the other.
-        if let buying = unlockButton.superview as? NSStackView {
-            let wide = unlockButton.intrinsicContentSize.width + buying.spacing + everythingButton.intrinsicContentSize.width
-            buying.orientation = everythingButton.isHidden || wide <= ChoiceRow.maxWidth ? .horizontal : .vertical
-            buying.alignment = buying.orientation == .horizontal ? .centerY : .leading
-        }
+        unlockButton.title = "Unlock"
 
         let trial = library.trial.flatMap { trial in shownPack.ambiences.contains { $0.id == trial.id } || shownPack.keystrokeSets.contains { $0.id == trial.id } ? trial : nil }
         // The line keeps its place on a locked page, so starting a try doesn't move the panel.
@@ -487,7 +495,7 @@ final class PreviewTile: NSStackView {
     }
 }
 
-/// The buy buttons: Unlock filled with the text's ink, Everything outlined in it.
+/// The Unlock button, filled with the text's ink, or outlined in it.
 final class FilledButton: NSButton {
     private(set) var outlined = false
 
