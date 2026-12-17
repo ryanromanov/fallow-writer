@@ -495,7 +495,6 @@ final class FilledButton: NSButton {
         self.init(frame: .zero)
         self.outlined = outlined
         isBordered = false
-        wantsLayer = true
         setButtonType(.momentaryPushIn)
     }
 
@@ -511,6 +510,7 @@ final class FilledButton: NSButton {
             .font: font ?? NSFont.systemFont(ofSize: 13), .foregroundColor: outlined ? Palette.text : Palette.onText,
         ])
         invalidateIntrinsicContentSize()
+        needsDisplay = true
     }
 
     override var intrinsicContentSize: NSSize {
@@ -518,16 +518,30 @@ final class FilledButton: NSButton {
         return NSSize(width: ceil(size.width) + 24, height: ceil(size.height) + 14)
     }
 
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {
-        layer?.cornerRadius = 7
+    /// The popover's vibrancy blends what a view draws into the glass behind it, which made the
+    /// filled button's paper-colored words vanish into its ink. The button draws its own fill
+    /// and words, unblended.
+    override var allowsVibrancy: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
         if outlined {
-            layer?.borderWidth = 1
-            layer?.borderColor = Palette.text.withAlphaComponent(0.45).cgColor
-            layer?.backgroundColor = (isHighlighted ? Palette.text.withAlphaComponent(0.08) : .clear).cgColor
+            if isHighlighted { Palette.text.withAlphaComponent(0.08).setFill(); shape.fill() }
+            Palette.text.withAlphaComponent(0.45).setStroke()
+            shape.lineWidth = 1
+            shape.stroke()
         } else {
-            layer?.backgroundColor = (isHighlighted ? Palette.text.withAlphaComponent(0.8) : Palette.text).cgColor
+            (isHighlighted ? Palette.text.withAlphaComponent(0.8) : Palette.text).setFill()
+            shape.fill()
         }
+        let size = attributedTitle.size()
+        attributedTitle.draw(at: NSPoint(x: ((bounds.width - size.width) / 2).rounded(),
+                                         y: ((bounds.height - size.height) / 2).rounded()))
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 
     override func resetCursorRects() {
