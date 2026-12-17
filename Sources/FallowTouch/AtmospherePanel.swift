@@ -58,8 +58,6 @@ struct AtmospherePanel: View {
     var links: [PanelLink] = []
     /// The pack whose page is showing; nil until the panel opens, then the scene's pack.
     @State private var shownPackID: String?
-    /// A locked pack's prices from the store, by pack id, once they've come.
-    @State private var prices: [String: PackPrices] = [:]
     @Environment(\.colorScheme) private var colorScheme
 
     /// `openOn` shows a given pack's page first, rather than the scene's pack.
@@ -235,17 +233,8 @@ struct AtmospherePanel: View {
         Text(trialLine(trial, in: pack))
             .font(Font(settings.chromeFont(size: 12)).italic())
             .foregroundStyle(Color(Palette.caret))
-        // Unlock opens a menu: this pack or every pack, each with its price once the store
-        // gives it. Without a price, choosing it shows the offer instead.
-        let price = prices[pack.id]
-        Menu {
-            Button(price?.pack.map { "\(pack.title) · \($0)" } ?? pack.title) {
-                if price?.pack != nil { library.access.buy(pack, everything: false) } else { library.access.requestUnlock(pack) }
-            }
-            Button(price?.everything.map { "Everything · \($0)" } ?? "Everything") {
-                if price?.everything != nil { library.access.buy(pack, everything: true) } else { library.access.requestUnlock(pack) }
-            }
-        } label: {
+        // Unlock shows the offer, which lists what the pack and Everything hold, with prices.
+        Button { library.access.requestUnlock(pack) } label: {
             Text("Unlock")
                 .font(Font(settings.chromeFont(size: 14)))
                 .foregroundStyle(Color(Palette.page))
@@ -254,9 +243,6 @@ struct AtmospherePanel: View {
                 .background(Color(Palette.text), in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .task(id: pack.id) {
-            if let found = await library.access.prices(for: pack) { prices[pack.id] = found }
-        }
     }
 
     private func trialLine(_ trial: Library.Trial?, in pack: Pack) -> String {

@@ -26,8 +26,6 @@ final class AtmospherePanel: NSViewController {
     let previews = NSStackView()
     let tryingLabel = NSTextField(labelWithString: "")
     let unlockButton = FilledButton()
-    /// The shown pack's prices, once the store has them.
-    private(set) var prices: PackPrices?
     private var headings: [(label: NSTextField, title: String)] = []
     private var ambientVolume: NSView!, keysVolume: NSView!
     private let note = NSTextField(labelWithString: "Sounds best with headphones")
@@ -100,7 +98,7 @@ final class AtmospherePanel: NSViewController {
         previews.spacing = Self.previewSpacing
         previews.alignment = .top
         unlockButton.target = self
-        unlockButton.action = #selector(showUnlockMenu)
+        unlockButton.action = #selector(unlock)
         let buying = NSStackView(views: [unlockButton])
         buying.orientation = .horizontal
         buying.spacing = 10
@@ -156,22 +154,8 @@ final class AtmospherePanel: NSViewController {
     func show(_ pack: Pack) {
         library.endTrial()
         shownPack = pack
-        prices = nil
         fillChoices()
         refresh()
-        loadPrices()
-    }
-
-    /// Asks the store for a locked pack's prices, for its buttons; until they come, Unlock offers it.
-    private func loadPrices() {
-        guard showsLockedPage else { return }
-        let pack = shownPack, access = library.access
-        Task { @MainActor [weak self] in
-            let found = await access.prices(for: pack)
-            guard let self, shownPack.id == pack.id else { return }
-            prices = found
-            refresh()
-        }
     }
 
     /// The shown pack's scenes and sounds: chosen from on an unlocked pack's page, tried or
@@ -225,7 +209,6 @@ final class AtmospherePanel: NSViewController {
         shownPack = library.packs.first { $0.id == shownPack.id } ?? library.openingPack(settings)
         fillChoices()
         refresh()
-        if prices == nil { loadPrices() }
     }
 
     @objc private func trialChanged() {
@@ -239,34 +222,10 @@ final class AtmospherePanel: NSViewController {
         refresh()
     }
 
-    /// Unlock opens a menu of the two ways to buy: this pack, or every pack. Each says its price
-    /// once the App Store gives it; without one, choosing it shows the offer instead.
-    func unlockMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let pack = NSMenuItem(title: prices?.pack.map { "\(shownPack.title) · \($0)" } ?? shownPack.title,
-                              action: #selector(unlockPack), keyEquivalent: "")
-        let everything = NSMenuItem(title: prices?.everything.map { "Everything · \($0)" } ?? "Everything",
-                                    action: #selector(unlockEverything), keyEquivalent: "")
-        for item in [pack, everything] {
-            item.target = self
-            menu.addItem(item)
-        }
-        return menu
-    }
-
-    @objc private func showUnlockMenu() {
-        unlockMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: unlockButton.bounds.height + 4), in: unlockButton)
-    }
-
-    @objc private func unlockPack() {
+    /// Unlock shows the offer, which lists what the pack and Everything hold, with their prices.
+    @objc private func unlock() {
         isOffering = true
-        if prices?.pack != nil { library.access.buy(shownPack, everything: false) } else { library.access.requestUnlock(shownPack) }
-    }
-
-    @objc private func unlockEverything() {
-        isOffering = true
-        if prices?.everything != nil { library.access.buy(shownPack, everything: true) } else { library.access.requestUnlock(shownPack) }
+        library.access.requestUnlock(shownPack)
     }
 
     /// The system's serif (New York), for Fallow's own name and artwork.

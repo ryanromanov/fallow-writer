@@ -140,7 +140,6 @@ final class TestAccess: PackAccess {
         panel.tabs.buttons[1].performClick(nil)
         #expect(panel.shownPack.id == "extra" && panel.showsLockedPage)
         #expect(!panel.unlockButton.isHidden && panel.unlockButton.title == "Unlock")
-        #expect(panel.unlockMenu().items.map(\.title) == ["Extra", "Everything"])
         #expect(panel.ambientChoices.buttons.map(\.name) == ["Hum"])
         #expect(panel.sceneChoices.buttons.allSatisfy { !$0.isLocked && !$0.isChosen })
         // No still for Sample, so its name stands in, and choosing it offers the pack.
@@ -154,7 +153,7 @@ final class TestAccess: PackAccess {
         #expect(settings.ambientChoice == "lowField")
         #expect(panel.ambientChoices.buttons[0].isChosen && !panel.tryingLabel.isHidden)
         #expect(panel.tryingLabel.stringValue.hasPrefix("Trying Hum · 0:"))
-        panel.unlockMenu().performActionForItem(at: 0)
+        panel.unlockButton.performClick(nil)
         #expect(access.requested == ["extra", "extra"])
 
         access.unlocked.insert("extra")
@@ -192,7 +191,7 @@ final class TestAccess: PackAccess {
         _ = panel.view
         panel.tabs.buttons[1].performClick(nil)
         panel.ambientChoices.buttons[0].performClick(nil)
-        panel.unlockMenu().performActionForItem(at: 0)
+        panel.unlockButton.performClick(nil)
         panel.viewWillDisappear()
         #expect(library.trial?.id == "hum")
         access.unlocked.insert("extra")
@@ -219,33 +218,6 @@ final class TestAccess: PackAccess {
         #expect(panel.preferredContentSize == owned)
     }
 
-    /// With the store's prices, the page buys the pack or everything directly.
-    @Test func lockedPageShowsPricesAndBuys() async throws {
-        final class Priced: PackAccess {
-            var bought: [(String, Bool)] = []
-            var offered = 0
-            func isUnlocked(_ pack: Pack) -> Bool { pack.id == "fallow" }
-            func requestUnlock(_ pack: Pack) { offered += 1 }
-            func prices(for pack: Pack) async -> PackPrices? { PackPrices(pack: "$0.99", everything: "$2.99") }
-            func buy(_ pack: Pack, everything: Bool) { bought.append((pack.id, everything)) }
-        }
-        let library = Library()
-        let access = Priced()
-        library.access = access
-        library.register(Self.extra)
-        let panel = AtmospherePanel(settings: settings(), library: library)
-        _ = panel.view
-        panel.tabs.buttons[1].performClick(nil)
-        for _ in 0..<50 where panel.prices == nil { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(panel.unlockButton.title == "Unlock")
-        let menu = panel.unlockMenu()
-        #expect(menu.items.map(\.title) == ["Extra · $0.99", "Everything · $2.99"])
-        menu.performActionForItem(at: 0)
-        menu.performActionForItem(at: 1)
-        #expect(access.bought.map(\.0) == ["extra", "extra"] && access.bought.map(\.1) == [false, true])
-        #expect(access.offered == 0)
-    }
-
     /// Back on a shorter page, the panel asks for less room again, so the popover shrinks.
     @Test func panelShrinksBackForAShorterPage() {
         let (library, _) = lockedLibrary()
@@ -257,31 +229,6 @@ final class TestAccess: PackAccess {
         #expect(panel.preferredContentSize.height > short.height + 20)
         panel.tabs.buttons[0].performClick(nil)
         #expect(panel.preferredContentSize == short)
-    }
-
-    /// For a pack not yet on sale, the menu still prices Everything; choosing the pack offers it.
-    @Test func everythingShowsWithoutThePacksPrice() async throws {
-        final class Half: PackAccess {
-            var offered = 0
-            var bought: [Bool] = []
-            func isUnlocked(_ pack: Pack) -> Bool { pack.id == "fallow" }
-            func requestUnlock(_ pack: Pack) { offered += 1 }
-            func prices(for pack: Pack) async -> PackPrices? { PackPrices(pack: nil, everything: "$2.99") }
-            func buy(_ pack: Pack, everything: Bool) { bought.append(everything) }
-        }
-        let library = Library()
-        let access = Half()
-        library.access = access
-        library.register(Self.extra)
-        let panel = AtmospherePanel(settings: settings(), library: library)
-        _ = panel.view
-        panel.tabs.buttons[1].performClick(nil)
-        for _ in 0..<50 where panel.prices == nil { try await Task.sleep(for: .milliseconds(20)) }
-        let menu = panel.unlockMenu()
-        #expect(menu.items.map(\.title) == ["Extra", "Everything · $2.99"])
-        menu.performActionForItem(at: 0)
-        menu.performActionForItem(at: 1)
-        #expect(access.offered == 1 && access.bought == [true])
     }
 
     /// With only Fallow's own pack, there are no tabs and no "Now:" line: the panel as before.

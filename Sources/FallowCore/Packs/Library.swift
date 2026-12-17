@@ -95,29 +95,10 @@ public protocol PackAccess: AnyObject {
     func requestUnlock(_ pack: Pack)
     /// A sentence on what a locked pack holds, for its page in the sound and scene panel.
     func summary(of pack: Pack) -> String?
-    /// The prices of a locked pack and of everything, as the store shows them, for buttons on
-    /// the pack's page. Nil while they can't be had; the page then offers the pack instead.
-    func prices(for pack: Pack) async -> PackPrices?
-    /// Buys a pack, or everything. By default it offers the pack, as choosing from it does.
-    func buy(_ pack: Pack, everything: Bool)
-}
-
-/// A pack's price and the price of every pack together, as display strings ("$0.99"). Either
-/// can be missing: a pack not yet on sale, or no everything bundle.
-public struct PackPrices: Equatable, Sendable {
-    public let pack: String?
-    public let everything: String?
-
-    public init(pack: String?, everything: String?) {
-        self.pack = pack
-        self.everything = everything
-    }
 }
 
 extension PackAccess {
     public func summary(of pack: Pack) -> String? { nil }
-    public func prices(for pack: Pack) async -> PackPrices? { nil }
-    public func buy(_ pack: Pack, everything: Bool) { requestUnlock(pack) }
 }
 
 /// Every pack is open.
