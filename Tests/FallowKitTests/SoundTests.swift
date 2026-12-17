@@ -224,6 +224,42 @@ func referenceLowField(sampleRate: Double, frames: Int) -> (left: [Float], right
         #expect(rms(silence) < 1e-4)
     }
 
+    /// Trying a locked ambience plays it with ambient sound off, a volume change doesn't stop it,
+    /// and ending the try stops it again.
+    @Test func triedAmbiencePlaysThenStops() throws {
+        let settings = makeSettings(keys: false, ambient: false)
+        let library = Library()
+        let access = TestAccess()
+        library.access = access
+        library.register(LibraryTests.extra)
+        let sound = SoundEngine(settings: settings, library: library, offline: true)
+        sound.windowOpened()
+        #expect(!sound.engine.isRunning)
+        library.startTrial("hum", in: settings)
+        #expect(rms(try render(sound.engine, seconds: 1)) > 0.01)
+        settings.ambientVolume = 0.9
+        #expect(rms(try render(sound.engine, seconds: 0.5)) > 0.01)
+        library.endTrial()
+        #expect(!sound.engine.isRunning)
+        #expect(!settings.ambientSound)
+    }
+
+    /// A tried keystroke set sounds even with keystroke sounds off.
+    @Test func triedKeystrokesSound() throws {
+        let settings = makeSettings(keys: false, ambient: false)
+        let library = Library()
+        library.access = TestAccess()
+        library.register(Pack(id: "extra", title: "Extra", keystrokeSets: [MarimbaKeystrokesForTrial.set]))
+        let sound = SoundEngine(settings: settings, library: library, offline: true)
+        sound.windowOpened()
+        library.startTrial("trial.keys", in: settings)
+        #expect(sound.keystrokeSetID == "trial.keys")
+        sound.keystroke(.letter)
+        #expect(try keystrokePeak(sound.engine) > 0.01)
+        library.endTrial()
+        #expect(sound.keystrokeSetID == "marimba")
+    }
+
     /// Both channels off stops the engine; turning keystrokes back on must bring them back.
     @Test func keystrokesReturnAfterEverythingWasOff() throws {
         let settings = makeSettings(keys: true, ambient: true)
@@ -339,4 +375,9 @@ func referenceLowField(sampleRate: Double, frames: Int) -> (left: [Float], right
         let file = try AVAudioFile(forWriting: url, settings: settings)
         try file.write(from: buffer)
     }
+}
+
+/// Marimba's sounds under another id, so they can be locked and tried.
+enum MarimbaKeystrokesForTrial {
+    static let set = KeystrokeSet(id: "trial.keys", title: "Trial", sounds: MarimbaKeystrokes.sounds(for:))
 }

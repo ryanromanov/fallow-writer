@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A scene behind the text: a light and a dark palette, so Fallow keeps following the Mac's
@@ -13,20 +14,25 @@ public struct Scenery {
     /// Shown only at night: while it's chosen, its window is dark (text included) even in light
     /// mode, and Drift leaves it out in light mode. Its `light` palette is never shown.
     public let nightOnly: Bool
+    /// A small still of the scene, light or dark, shown on the page of a pack not yet unlocked.
+    /// Nil there falls back to the scene's name.
+    public let preview: ((_ dark: Bool) -> CGImage?)?
 
     public init(id: String, title: String, light: ScenePalette, dark: ScenePalette, motion: SceneMotion? = nil,
-                nightOnly: Bool = false) {
+                nightOnly: Bool = false, preview: ((_ dark: Bool) -> CGImage?)? = nil) {
         self.id = id
         self.title = title
         self.light = light
         self.dark = dark
         self.motion = motion
         self.nightOnly = nightOnly
+        self.preview = preview
     }
 
     /// A night-only scene, with its one palette.
-    public init(id: String, title: String, night: ScenePalette, motion: SceneMotion? = nil) {
-        self.init(id: id, title: title, light: night, dark: night, motion: motion, nightOnly: true)
+    public init(id: String, title: String, night: ScenePalette, motion: SceneMotion? = nil,
+                preview: ((_ dark: Bool) -> CGImage?)? = nil) {
+        self.init(id: id, title: title, light: night, dark: night, motion: motion, nightOnly: true, preview: preview)
     }
 
     public func palette(dark isDark: Bool) -> ScenePalette { isDark ? dark : light }
@@ -87,6 +93,12 @@ public protocol PackAccess: AnyObject {
     func isUnlocked(_ pack: Pack) -> Bool
     /// Someone chose something from a locked pack.
     func requestUnlock(_ pack: Pack)
+    /// A sentence on what a locked pack holds, for its page in the sound and scene panel.
+    func summary(of pack: Pack) -> String?
+}
+
+extension PackAccess {
+    public func summary(of pack: Pack) -> String? { nil }
 }
 
 /// Every pack is open.
@@ -131,7 +143,98 @@ public final class Library {
     /// Call when something is unlocked, so menus, panels and backgrounds update. Main thread only.
     public func changed() {
         dispatchPrecondition(condition: .onQueue(.main))
+        // Bought during a try: what was being tried becomes the choice.
+        if let trial, isAvailable(trial.id) {
+            endTrial()
+            switch trial.kind {
+            case .ambience: chooseAmbience(trial.id, in: trial.settings)
+            case .keystrokes: chooseKeystrokes(trial.id, in: trial.settings)
+            }
+        }
         NotificationCenter.default.post(name: Self.didChange, object: self)
+    }
+
+    // MARK: Trying
+
+    /// A sound from a locked pack, playing for a short while without being chosen.
+    public struct Trial {
+        public enum Kind { case ambience, keystrokes }
+        public let kind: Kind
+        public let id: String
+        /// Where it becomes the choice if the pack is bought meanwhile.
+        let settings: WriterSettings
+    }
+
+    /// How long a try lasts, in seconds.
+    public static let trialLength: TimeInterval = 30
+    /// Posted when a try starts or ends.
+    public static let trialDidChange = Notification.Name("FallowLibraryTrialDidChange")
+
+    /// The sound being tried, if any. Nothing in the settings changes while it plays.
+    public private(set) var trial: Trial? {
+        get { trialState?.trial }
+        set { trialState = newValue.map { (trial: $0, ends: Date().addingTimeInterval(Self.trialLength)) } }
+    }
+
+    /// When the current try ends.
+    public var trialEnds: Date? { trialState?.ends }
+    private var trialState: (trial: Trial, ends: Date)?
+    private var trialTimer: Timer?
+
+    /// Plays a locked ambience or keystroke set for `trialLength`, then goes back to the chosen
+    /// sound. Trying another, or the same one again, starts over. Ids that are unlocked or
+    /// unknown are ignored. Main thread only.
+    package func startTrial(_ id: String, in settings: WriterSettings) {
+        guard !isAvailable(id) else { return }
+        let kind: Trial.Kind
+        if ambiences.contains(where: { $0.id == id }) { kind = .ambience }
+        else if keystrokeSets.contains(where: { $0.id == id }) { kind = .keystrokes }
+        else { return }
+        trialTimer?.invalidate()
+        trial = Trial(kind: kind, id: id, settings: settings)
+        let timer = Timer(timeInterval: Self.trialLength, repeats: false) { [weak self] _ in self?.endTrial() }
+        RunLoop.main.add(timer, forMode: .common)
+        trialTimer = timer
+        NotificationCenter.default.post(name: Self.trialDidChange, object: self)
+    }
+
+    /// Ends the try, if one is playing. Main thread only.
+    package func endTrial() {
+        trialTimer?.invalidate()
+        trialTimer = nil
+        guard trialState != nil else { return }
+        trialState = nil
+        NotificationCenter.default.post(name: Self.trialDidChange, object: self)
+    }
+
+    /// The ambience to play now: the one being tried, else the chosen one, or nil for none.
+    package func playingAmbience(_ settings: WriterSettings) -> Ambience? {
+        if let trial, trial.kind == .ambience, let tried = ambiences.first(where: { $0.id == trial.id }) { return tried }
+        return settings.ambientSound ? ambience(for: settings.ambientChoice) : nil
+    }
+
+    /// The keystroke set being tried, if any.
+    package var triedKeystrokes: KeystrokeSet? {
+        guard let trial, trial.kind == .keystrokes else { return nil }
+        return keystrokeSets.first { $0.id == trial.id }
+    }
+
+    // MARK: Packs in the panel
+
+    /// Whether the panel shows a row of pack tabs: only once there's more than Fallow's own.
+    package var showsPackTabs: Bool { packs.count > 1 }
+
+    /// The pack the panel opens on: the chosen scene's, or Fallow's own for Drift.
+    package func openingPack(_ settings: WriterSettings) -> Pack {
+        pack(containing: resolvedSceneID(settings.sceneChoice)) ?? packs[0]
+    }
+
+    /// The panel's "Now:" line: the scene, ambient sound and keystroke sounds in use, from any pack.
+    package func nowPlaying(_ settings: WriterSettings) -> String {
+        let scene = scene(for: settings.sceneChoice)?.title ?? "Drift"
+        let ambient = settings.ambientSound ? ambience(for: settings.ambientChoice).title : "Ambient off"
+        let keys = settings.keystrokeSounds ? keystrokeSet(for: settings.keystrokeChoice).title : "Keystrokes off"
+        return [scene, ambient, keys].joined(separator: " · ")
     }
 
     // MARK: Lookup

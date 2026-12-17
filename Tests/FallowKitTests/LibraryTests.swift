@@ -124,24 +124,87 @@ final class TestAccess: PackAccess {
         #expect(library.scenes.map(\.title) == ["Paper", "Dusk", "Mist", "Meadow"])
     }
 
-    @Test func panelMarksLockedChoicesAndUpdatesOnUnlock() {
+    /// A locked pack's page offers it: its scenes offer the pack, its sounds are tried without
+    /// being chosen, and once it's bought the page chooses from it, keeping what was being tried.
+    @Test func panelOffersLockedPacksAndUpdatesOnUnlock() {
         let (library, access) = lockedLibrary()
         let settings = settings()
         let panel = AtmospherePanel(settings: settings, library: library)
         _ = panel.view
-        let sample = panel.sceneChoices.buttons[4]
-        #expect(sample.isLocked && !sample.isChosen)
-        sample.performClick(nil)
+        #expect(!panel.tabs.isHidden && panel.tabs.buttons.map(\.name) == ["Fallow", "Extra"])
+        #expect(panel.shownPack.id == "fallow" && panel.tabs.buttons[0].isChosen)
+        #expect(panel.sceneChoices.buttons.map(\.name) == ["Paper", "Dusk", "Mist", "Meadow", "Drift"])
+        #expect(panel.nowLabel.stringValue == "Now: Paper · Low Field · Marimba")
+
+        panel.tabs.buttons[1].performClick(nil)
+        #expect(panel.shownPack.id == "extra" && panel.showsLockedPage)
+        #expect(!panel.unlockButton.isHidden && panel.unlockButton.title == "Unlock Extra…")
+        #expect(panel.ambientChoices.buttons.map(\.name) == ["Hum"])
+        #expect(panel.sceneChoices.buttons.allSatisfy { !$0.isLocked && !$0.isChosen })
+        // No still for Sample, so its name stands in, and choosing it offers the pack.
+        #expect(panel.previews.isHidden && !panel.sceneChoices.isHidden)
+        panel.sceneChoices.buttons[0].performClick(nil)
         #expect(access.requested == ["extra"])
         #expect(settings.sceneChoice == "paper")
-        #expect(panel.sceneChoices.buttons.filter(\.isChosen).count == 1 && panel.sceneChoices.buttons[0].isChosen)
+
+        panel.ambientChoices.buttons[0].performClick(nil)
+        #expect(library.trial?.id == "hum")
+        #expect(settings.ambientChoice == "lowField")
+        #expect(panel.ambientChoices.buttons[0].isChosen && !panel.tryingLabel.isHidden)
+        #expect(panel.tryingLabel.stringValue.hasPrefix("Trying Hum · 0:"))
+        panel.unlockButton.performClick(nil)
+        #expect(access.requested == ["extra", "extra"])
 
         access.unlocked.insert("extra")
         library.changed()
-        let unlocked = panel.sceneChoices.buttons[4]
-        #expect(!unlocked.isLocked)
-        unlocked.performClick(nil)
-        #expect(settings.sceneChoice == "sample" && panel.sceneChoices.buttons[4].isChosen)
+        #expect(!panel.showsLockedPage && panel.unlockButton.isHidden && panel.tryingLabel.isHidden)
+        #expect(settings.ambientChoice == "hum" && panel.ambientChoices.buttons[0].isChosen)
+        #expect(panel.ambientChoices.buttons.map(\.name) == ["Hum", "Off"])
+        panel.sceneChoices.buttons[0].performClick(nil)
+        #expect(settings.sceneChoice == "sample" && panel.sceneChoices.buttons[0].isChosen)
+        #expect(panel.nowLabel.stringValue == "Now: Sample · Hum · Marimba")
+    }
+
+    /// Switching tabs or closing the panel ends a try; reopening opens on the scene's pack.
+    @Test func triesEndWithThePage() {
+        let (library, _) = lockedLibrary()
+        let settings = settings()
+        let panel = AtmospherePanel(settings: settings, library: library)
+        _ = panel.view
+        panel.tabs.buttons[1].performClick(nil)
+        panel.keysChoices.buttons[0].performClick(nil)
+        #expect(library.trial?.id == "click")
+        panel.tabs.buttons[0].performClick(nil)
+        #expect(library.trial == nil && panel.shownPack.id == "fallow")
+        panel.tabs.buttons[1].performClick(nil)
+        panel.keysChoices.buttons[0].performClick(nil)
+        panel.viewWillDisappear()
+        #expect(library.trial == nil)
+    }
+
+    /// With only Fallow's own pack, there are no tabs and no "Now:" line: the panel as before.
+    @Test func noTabsWithOnlyFallow() {
+        let library = Library()
+        let panel = AtmospherePanel(settings: settings(), library: library)
+        _ = panel.view
+        #expect(panel.tabs.isHidden && panel.nowLabel.isHidden)
+        #expect(panel.unlockButton.isHidden && panel.previews.isHidden)
+    }
+
+    /// A locked pack whose scenes all have stills shows them in place of the scenes' names.
+    @Test func lockedPageShowsStills() {
+        let still = CGContext(data: nil, width: 264, height: 176, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+        let scene = Scenery(id: "still", title: "Still", light: Self.sample.light, dark: Self.sample.dark, preview: { _ in still })
+        let library = Library()
+        library.access = TestAccess()
+        library.register(Pack(id: "stills", title: "Stills", scenes: [scene, scene], ambiences: [Self.hum]))
+        let panel = AtmospherePanel(settings: settings(), library: library)
+        _ = panel.view
+        panel.tabs.buttons[1].performClick(nil)
+        // Only one of the two kept: the second shares the first's id.
+        #expect(panel.previews.arrangedSubviews.count == 1)
+        #expect(!panel.previews.isHidden && panel.sceneChoices.isHidden)
     }
 
     @Test func soundEngineLoadsTheChosenKeystrokeSet() throws {

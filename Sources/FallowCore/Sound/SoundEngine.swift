@@ -78,6 +78,8 @@ public final class SoundEngine {
             self, selector: #selector(settingsChanged), name: WriterSettings.didChange, object: settings)
         NotificationCenter.default.addObserver(
             self, selector: #selector(settingsChanged), name: Library.didChange, object: library)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(trialChanged), name: Library.trialDidChange, object: library)
     }
 
     // MARK: Windows
@@ -100,9 +102,10 @@ public final class SoundEngine {
 
     // MARK: Keystrokes
 
-    /// Renders the chosen keystroke set into buffers, unless they're already loaded.
+    /// Renders the keystroke set being tried, or else the chosen one, into buffers, unless
+    /// they're already loaded.
     private func loadKeystrokes() {
-        let set = library.keystrokeSet(for: settings.keystrokeChoice)
+        let set = library.triedKeystrokes ?? library.keystrokeSet(for: settings.keystrokeChoice)
         guard set.id != keystrokeSetID else { return }
         keystrokeSetID = set.id
         lastVariant = [:]
@@ -112,7 +115,12 @@ public final class SoundEngine {
     }
 
     public func keystroke(_ kind: KeyClass, isRepeat: Bool = false) {
-        guard settings.keystrokeSounds, engine.isRunning, let variants = sounds[kind], !variants.isEmpty else { return }
+        guard settings.keystrokeSounds || library.triedKeystrokes != nil else { return }
+        play(kind, isRepeat: isRepeat)
+    }
+
+    private func play(_ kind: KeyClass, isRepeat: Bool = false) {
+        guard engine.isRunning, let variants = sounds[kind], !variants.isEmpty else { return }
         // Never the same variant twice in a row.
         var variant = Int.random(in: 0..<variants.count, using: &random)
         if variants.count > 1, variant == lastVariant[kind] { variant = (variant + 1) % variants.count }
@@ -133,12 +141,43 @@ public final class SoundEngine {
 
     @objc private func settingsChanged() { update() }
 
+    // MARK: Trying
+
+    /// Keystrokes typed out by themselves while a keystroke set is tried, since the panel is in
+    /// front of the page: a short sentence's worth, at an easy typing pace.
+    static let demo: [(KeyClass, TimeInterval)] = {
+        let sentence = "The rain kept on. I wrote another line."
+        var t: TimeInterval = 0.3, steps: [(KeyClass, TimeInterval)] = []
+        for (i, c) in sentence.enumerated() {
+            let kind: KeyClass = c == " " ? .space : .letter
+            steps.append((kind, t))
+            // Uneven, like a person: a little longer after a word, longer still after a sentence.
+            t += c == "." ? 0.6 : c == " " ? 0.22 : [0.13, 0.17, 0.11, 0.19, 0.15][i % 5]
+        }
+        return steps
+    }()
+    private var demoTimers: [Timer] = []
+
+    @objc private func trialChanged() {
+        demoTimers.forEach { $0.invalidate() }
+        demoTimers = []
+        update()
+        guard library.triedKeystrokes != nil, !offline else { return }
+        for (kind, at) in Self.demo {
+            let timer = Timer(timeInterval: at, repeats: false) { [weak self] _ in self?.play(kind) }
+            RunLoop.main.add(timer, forMode: .common)
+            demoTimers.append(timer)
+        }
+    }
+
     private func applyVolumes() {
         keysMixer.outputVolume = settings.keystrokeVolume
         ambientMixer.outputVolume = settings.ambientVolume
     }
 
-    private var wanted: Bool { openWindows > 0 && (settings.keystrokeSounds || settings.ambientSound) }
+    private var wanted: Bool {
+        openWindows > 0 && (settings.keystrokeSounds || library.playingAmbience(settings) != nil || library.trial != nil)
+    }
 
     /// Starts or stops the engine and the ambient scene to match the settings and open windows.
     private func update() {
@@ -146,10 +185,10 @@ public final class SoundEngine {
         loadKeystrokes()
         if wanted, !engine.isRunning { start() }
         guard engine.isRunning else { return }
-        if openWindows > 0, settings.ambientSound {
+        if openWindows > 0, let ambience = library.playingAmbience(settings) {
             // Choosing another scene crossfades: the old one fades out as the new one fades in.
-            if ambienceID != library.ambience(for: settings.ambientChoice).id { stopAmbient() }
-            startAmbient()
+            if ambienceID != ambience.id { stopAmbient() }
+            startAmbient(ambience)
         } else {
             stopAmbient()
         }
@@ -184,9 +223,8 @@ public final class SoundEngine {
 
     // MARK: Ambient
 
-    private func startAmbient() {
+    private func startAmbient(_ ambience: Ambience) {
         guard ambientNode == nil else { return }
-        let ambience = library.ambience(for: settings.ambientChoice)
         let scene = ambience.make(ambientFormat.sampleRate)
         let node = AVAudioSourceNode(format: ambientFormat) { _, _, frameCount, audioBufferList in
             let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)

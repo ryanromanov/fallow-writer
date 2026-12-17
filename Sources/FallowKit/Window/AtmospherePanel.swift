@@ -4,18 +4,37 @@ import AppKit
 /// sounds play, and how loud. Every change is saved at once, and the panel follows changes made
 /// from the menus.
 ///
+/// With packs beyond Fallow's own, a row of pack tabs shows one pack's scenes and sounds at a
+/// time, so the panel stays the same size however many packs there are, and a "Now:" line names
+/// what's in use from any pack. A pack not yet unlocked shows stills of its scenes, lets its
+/// sounds be tried for a moment, and offers to unlock it.
+///
 /// The controls are native (so VoiceOver, the keyboard and accessibility settings all work),
 /// styled in Fallow's own colors and in the writing font's family rather than as a settings window.
 final class AtmospherePanel: NSViewController {
     private let settings: WriterSettings
     private let library: Library
+    let tabs = PackTabs()
+    let nowLabel = NSTextField(labelWithString: "")
     let sceneChoices: ChoiceRow
     let ambientChoices: ChoiceRow
     let keysChoices: ChoiceRow
     let ambientSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let keysSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+    /// A locked pack's page: what's in it, its scenes' stills, the try in progress, and Unlock.
+    let summaryLabel = NSTextField(wrappingLabelWithString: "")
+    let previews = NSStackView()
+    let tryingLabel = NSTextField(labelWithString: "")
+    let unlockButton = FilledButton()
     private var headings: [(label: NSTextField, title: String)] = []
+    private var ambientVolume: NSView!, keysVolume: NSView!
     private let note = NSTextField(labelWithString: "Sounds best with headphones")
+    private var countdown: Timer?
+
+    /// The pack whose page is showing.
+    private(set) var shownPack: Pack
+    /// Whether that pack is locked, so its page offers it rather than choosing from it.
+    var showsLockedPage: Bool { !library.isUnlocked(shownPack) }
 
     init(settings: WriterSettings, library: Library = .shared) {
         self.settings = settings
@@ -23,26 +42,32 @@ final class AtmospherePanel: NSViewController {
         sceneChoices = ChoiceRow(settings: settings, label: "Scene")
         ambientChoices = ChoiceRow(settings: settings, label: "Ambient sound")
         keysChoices = ChoiceRow(settings: settings, label: "Keystroke sounds")
+        shownPack = library.openingPack(settings)
         super.init(nibName: nil, bundle: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit { countdown?.invalidate() }
+
     override func loadView() {
+        tabs.onChoose = { [weak self] index in
+            guard let self, library.packs.indices.contains(index) else { return }
+            show(library.packs[index])
+        }
         sceneChoices.onChoose = { [weak self] id in
             guard let self, let id else { return }
             library.chooseScene(id, in: settings)
         }
         ambientChoices.onChoose = { [weak self] id in
             guard let self else { return }
-            library.chooseAmbience(id, in: settings)
+            if showsLockedPage, let id { library.startTrial(id, in: settings) } else { library.chooseAmbience(id, in: settings) }
         }
         keysChoices.onChoose = { [weak self] id in
             guard let self else { return }
-            library.chooseKeystrokes(id, in: settings)
+            if showsLockedPage, let id { library.startTrial(id, in: settings) } else { library.chooseKeystrokes(id, in: settings) }
         }
-        fillChoices()
 
         for slider in [ambientSlider, keysSlider] {
             slider.isContinuous = true
@@ -54,18 +79,38 @@ final class AtmospherePanel: NSViewController {
         }
         ambientSlider.setAccessibilityLabel("Ambient volume")
         keysSlider.setAccessibilityLabel("Keystroke volume")
+        ambientVolume = volume(ambientSlider)
+        keysVolume = volume(keysSlider)
 
         note.textColor = Palette.secondary
+        nowLabel.textColor = Palette.secondary
+        summaryLabel.textColor = Palette.text
+        summaryLabel.preferredMaxLayoutWidth = ChoiceRow.maxWidth
+        summaryLabel.widthAnchor.constraint(equalToConstant: ChoiceRow.maxWidth).isActive = true
+        tryingLabel.textColor = Palette.caret
+        previews.orientation = .horizontal
+        previews.spacing = Self.previewSpacing
+        previews.alignment = .top
+        unlockButton.target = self
+        unlockButton.action = #selector(unlock)
 
+        let top = NSStackView(views: [tabs, nowLabel])
+        top.orientation = .vertical
+        top.alignment = .leading
+        top.spacing = 8
         let stack = NSStackView(views: [
-            section("Scene", sceneChoices, nil),
-            section("Ambient", ambientChoices, volume(ambientSlider)),
-            section("Keystrokes", keysChoices, volume(keysSlider)),
+            top,
+            summaryLabel,
+            section("Scene", [sceneChoices, previews]),
+            section("Ambient", [ambientChoices, ambientVolume]),
+            section("Keystrokes", [keysChoices, keysVolume]),
+            tryingLabel,
+            unlockButton,
             note,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 18
+        stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false
         // A stack view's own edge insets are ignored as a popover's root view, so pad it here.
         let container = NSView()
@@ -75,30 +120,101 @@ final class AtmospherePanel: NSViewController {
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+            // The same width on every page, so switching tabs never makes the panel jump sideways.
+            stack.widthAnchor.constraint(equalToConstant: ChoiceRow.maxWidth),
         ])
         view = container
 
-        refresh()
+        show(shownPack)
         NotificationCenter.default.addObserver(
             self, selector: #selector(refresh), name: WriterSettings.didChange, object: settings)
         NotificationCenter.default.addObserver(
             self, selector: #selector(libraryChanged), name: Library.didChange, object: library)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(trialChanged), name: Library.trialDidChange, object: library)
     }
 
-    /// Every scene and sound in the library, with those from locked packs marked.
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        // A try lasts only while the panel is open.
+        library.endTrial()
+    }
+
+    /// Shows one pack's page. Switching pages ends a try.
+    func show(_ pack: Pack) {
+        library.endTrial()
+        shownPack = pack
+        fillChoices()
+        refresh()
+    }
+
+    /// The shown pack's scenes and sounds: chosen from on an unlocked pack's page, tried or
+    /// offered on a locked one's.
     private func fillChoices() {
-        func option(_ title: String, _ id: String) -> ChoiceRow.Option {
-            ChoiceRow.Option(title: title, id: id, isLocked: !library.isAvailable(id))
+        let packs = library.packs
+        tabs.isHidden = !library.showsPackTabs
+        nowLabel.isHidden = !library.showsPackTabs
+        tabs.titles = packs.map(\.title)
+        tabs.selected = packs.firstIndex { $0.id == shownPack.id }
+
+        let locked = showsLockedPage
+        // Fallow's own page carries Drift, which moves through every pack's scenes.
+        let isFirst = packs.first?.id == shownPack.id
+        func option(_ title: String, _ id: String) -> ChoiceRow.Option { ChoiceRow.Option(title: title, id: id) }
+        sceneChoices.options = shownPack.scenes.map { option($0.title, $0.id) }
+            + (isFirst ? [option("Drift", Library.driftID)] : [])
+        if isFirst { sceneChoices.buttons.last?.toolTip = "Chromotherapy: drifts slowly from scene to scene" }
+        ambientChoices.options = shownPack.ambiences.map { option($0.title, $0.id) } + (locked ? [] : [.off])
+        keysChoices.options = shownPack.keystrokeSets.map { option($0.title, $0.id) } + (locked ? [] : [.off])
+        for row in [ambientChoices, keysChoices] { row.chosenColor = locked ? Palette.caret : Palette.text }
+
+        // Stills in place of the scenes' names, while the pack is locked and every scene has one.
+        previews.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let dark = view.effectiveAppearance.isDark
+        let images = shownPack.scenes.map { $0.preview?(dark) }
+        let showStills = locked && !images.isEmpty && images.allSatisfy { $0 != nil }
+        if showStills {
+            for (scene, image) in zip(shownPack.scenes, images) {
+                previews.addArrangedSubview(PreviewTile(image: image!, title: scene.title, settings: settings, width: Self.previewWidth(count: images.count)))
+            }
         }
-        sceneChoices.options = library.scenes.map { option($0.title, $0.id) } + [option("Drift", Library.driftID)]
-        sceneChoices.buttons.last?.toolTip = "Chromotherapy: drifts slowly from scene to scene"
-        ambientChoices.options = library.ambiences.map { option($0.title, $0.id) } + [.off]
-        keysChoices.options = library.keystrokeSets.map { option($0.title, $0.id) } + [.off]
+        previews.isHidden = !showStills
+        sceneChoices.isHidden = showStills
+        summaryLabel.isHidden = !locked
+        unlockButton.isHidden = !locked
+        ambientVolume.isHidden = locked
+        keysVolume.isHidden = locked
+        let summary = library.access.summary(of: shownPack) ?? ""
+        let tryable = !shownPack.ambiences.isEmpty || !shownPack.keystrokeSets.isEmpty
+        summaryLabel.stringValue = [summary, tryable ? "Click a sound to try it." : ""].filter { !$0.isEmpty }.joined(separator: " ")
+        unlockButton.title = "Unlock \(shownPack.title)…"
+    }
+
+    static let previewSpacing: CGFloat = 8
+    static func previewWidth(count: Int) -> CGFloat {
+        ((ChoiceRow.maxWidth - previewSpacing * CGFloat(max(count, 4) - 1)) / CGFloat(max(count, 4))).rounded(.down)
     }
 
     @objc private func libraryChanged() {
+        // The page's pack may be gone, or just unlocked.
+        shownPack = library.packs.first { $0.id == shownPack.id } ?? library.openingPack(settings)
         fillChoices()
         refresh()
+    }
+
+    @objc private func trialChanged() {
+        countdown?.invalidate()
+        countdown = nil
+        if library.trial != nil {
+            let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
+            RunLoop.main.add(timer, forMode: .common)
+            countdown = timer
+        }
+        refresh()
+    }
+
+    @objc private func unlock() {
+        library.access.requestUnlock(shownPack)
     }
 
     /// The system's serif (New York), for Fallow's own name and artwork.
@@ -110,10 +226,10 @@ final class AtmospherePanel: NSViewController {
     }
 
     /// A small letter-spaced heading over a row of choices and its volume slider.
-    private func section(_ title: String, _ choices: ChoiceRow, _ volume: NSView?) -> NSView {
+    private func section(_ title: String, _ views: [NSView]) -> NSView {
         let heading = NSTextField(labelWithString: "")
         headings.append((heading, title))
-        let stack = NSStackView(views: [heading, choices] + (volume.map { [$0] } ?? []))
+        let stack = NSStackView(views: [heading] + views)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
@@ -135,15 +251,38 @@ final class AtmospherePanel: NSViewController {
     }
 
     @objc private func refresh() {
-        sceneChoices.selected = library.resolvedSceneID(settings.sceneChoice)
+        let locked = showsLockedPage
         for (label, title) in headings {
             label.attributedStringValue = NSAttributedString(string: title.uppercased(), attributes: [
                 .font: settings.chromeFont(size: 10, weight: .semibold), .kern: 1.2, .foregroundColor: Palette.secondary,
             ])
         }
+        tabs.font = settings.chromeFont(size: 14)
         note.font = settings.chromeFont(size: 12, italic: true)
-        ambientChoices.selected = settings.ambientSound ? library.ambience(for: settings.ambientChoice).id : nil
-        keysChoices.selected = settings.keystrokeSounds ? library.keystrokeSet(for: settings.keystrokeChoice).id : nil
+        nowLabel.font = settings.chromeFont(size: 12, italic: true)
+        nowLabel.stringValue = "Now: " + library.nowPlaying(settings)
+        summaryLabel.font = settings.chromeFont(size: 13)
+        tryingLabel.font = settings.chromeFont(size: 12, italic: true)
+        unlockButton.font = settings.chromeFont(size: 13)
+
+        let trial = library.trial.flatMap { trial in shownPack.ambiences.contains { $0.id == trial.id } || shownPack.keystrokeSets.contains { $0.id == trial.id } ? trial : nil }
+        // The line keeps its place on a locked page, so starting a try doesn't move the panel.
+        tryingLabel.stringValue = " "
+        if let trial, let ends = library.trialEnds {
+            let name = (shownPack.ambiences.first { $0.id == trial.id }?.title ?? shownPack.keystrokeSets.first { $0.id == trial.id }?.title) ?? ""
+            let left = max(0, Int(ends.timeIntervalSinceNow.rounded(.up)))
+            tryingLabel.stringValue = "Trying \(name) · 0:\(String(format: "%02d", left)) left"
+        }
+        tryingLabel.isHidden = !locked
+
+        sceneChoices.selected = locked ? nil : library.resolvedSceneID(settings.sceneChoice)
+        if locked {
+            ambientChoices.selected = trial?.kind == .ambience ? trial?.id : nil
+            keysChoices.selected = trial?.kind == .keystrokes ? trial?.id : nil
+        } else {
+            ambientChoices.selected = settings.ambientSound ? library.ambience(for: settings.ambientChoice).id : nil
+            keysChoices.selected = settings.keystrokeSounds ? library.keystrokeSet(for: settings.keystrokeChoice).id : nil
+        }
         ambientSlider.floatValue = settings.ambientVolume
         keysSlider.floatValue = settings.keystrokeVolume
         ambientSlider.isEnabled = settings.ambientSound
@@ -153,6 +292,172 @@ final class AtmospherePanel: NSViewController {
     @objc private func volumeChanged(_ sender: NSSlider) {
         if sender === ambientSlider { settings.ambientVolume = sender.floatValue }
         if sender === keysSlider { settings.keystrokeVolume = sender.floatValue }
+    }
+}
+
+/// The row of pack names over the panel: the shown pack in full ink over a short brown line,
+/// the others faded, on a hairline. VoiceOver reads it as a group of radio buttons.
+final class PackTabs: NSView {
+    var onChoose: ((Int) -> Void)?
+    private(set) var buttons: [ChoiceButton] = []
+    private let underline = NSView()
+    private let hairline = NSView()
+    static let spacing: CGFloat = 18, gap: CGFloat = 6
+
+    var titles: [String] = [] {
+        didSet { if titles != oldValue { rebuild() } }
+    }
+    var selected: Int? {
+        didSet { restyle() }
+    }
+    var font: NSFont = .systemFont(ofSize: 14) {
+        didSet { restyle() }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioGroup)
+        setAccessibilityLabel("Packs")
+        for line in [hairline, underline] {
+            line.wantsLayer = true
+            addSubview(line)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private func rebuild() {
+        buttons.forEach { $0.removeFromSuperview() }
+        buttons = titles.enumerated().map { index, title in
+            let button = ChoiceButton(title: title, target: self, action: #selector(chose))
+            button.tag = index
+            addSubview(button)
+            return button
+        }
+        restyle()
+    }
+
+    @objc private func chose(_ sender: NSButton) {
+        selected = sender.tag
+        onChoose?(sender.tag)
+    }
+
+    private func restyle() {
+        for (index, button) in buttons.enumerated() {
+            button.font = font
+            button.isChosen = index == selected
+        }
+        invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
+    override func updateLayer() {
+        hairline.layer?.backgroundColor = Palette.secondary.withAlphaComponent(0.18).cgColor
+        underline.layer?.backgroundColor = Palette.caret.cgColor
+    }
+    override var wantsUpdateLayer: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance { updateLayer() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        effectiveAppearance.performAsCurrentDrawingAppearance { updateLayer() }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let height = (buttons.map(\.intrinsicContentSize.height).max() ?? 0) + Self.gap + 1.5
+        return NSSize(width: ChoiceRow.maxWidth, height: buttons.isEmpty ? 0 : height)
+    }
+
+    override func layout() {
+        super.layout()
+        var x: CGFloat = 0
+        let height = buttons.map(\.intrinsicContentSize.height).max() ?? 0
+        for button in buttons {
+            let size = button.intrinsicContentSize
+            button.frame = NSRect(x: x, y: 0, width: size.width, height: height)
+            x += size.width + Self.spacing
+        }
+        hairline.frame = NSRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)
+        if let selected, buttons.indices.contains(selected) {
+            let frame = buttons[selected].frame
+            underline.isHidden = false
+            underline.frame = NSRect(x: frame.minX, y: bounds.height - 1.5, width: frame.width, height: 1.5)
+        } else {
+            underline.isHidden = true
+        }
+    }
+}
+
+/// A scene's still with its name under it, on a locked pack's page.
+final class PreviewTile: NSStackView {
+    convenience init(image: CGImage, title: String, settings: WriterSettings, width: CGFloat) {
+        let picture = NSImageView(image: NSImage(cgImage: image, size: NSSize(width: width, height: width * 2 / 3)))
+        picture.imageScaling = .scaleAxesIndependently
+        picture.wantsLayer = true
+        picture.layer?.cornerRadius = 5
+        picture.layer?.masksToBounds = true
+        picture.setAccessibilityLabel("\(title) scene")
+        NSLayoutConstraint.activate([
+            picture.widthAnchor.constraint(equalToConstant: width),
+            picture.heightAnchor.constraint(equalToConstant: (width * 2 / 3).rounded()),
+        ])
+        let caption = NSTextField(labelWithString: title)
+        caption.font = settings.chromeFont(size: 11)
+        caption.textColor = Palette.secondary
+        caption.lineBreakMode = .byTruncatingTail
+        caption.widthAnchor.constraint(lessThanOrEqualToConstant: width).isActive = true
+        caption.setAccessibilityElement(false)
+        self.init(views: [picture, caption])
+        orientation = .vertical
+        alignment = .leading
+        spacing = 4
+    }
+}
+
+/// The Unlock button: the page's one filled control, in the text's ink on the page's paper.
+final class FilledButton: NSButton {
+    convenience init() {
+        self.init(frame: .zero)
+        isBordered = false
+        wantsLayer = true
+        setButtonType(.momentaryPushIn)
+    }
+
+    override var title: String {
+        didSet { restyle() }
+    }
+    override var font: NSFont? {
+        didSet { restyle() }
+    }
+
+    private func restyle() {
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: font ?? NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.windowBackgroundColor,
+        ])
+        invalidateIntrinsicContentSize()
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let size = attributedTitle.size()
+        return NSSize(width: ceil(size.width) + 28, height: ceil(size.height) + 14)
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.cornerRadius = 7
+        layer?.backgroundColor = (isHighlighted ? Palette.text.withAlphaComponent(0.8) : Palette.text).cgColor
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
     }
 }
 
@@ -178,6 +483,10 @@ final class ChoiceRow: NSView {
 
     /// Called with the chosen option's id, or nil for "Off".
     var onChoose: ((String?) -> Void)?
+    /// The chosen word's color: the text's ink, or the caret's brown for a sound being tried.
+    var chosenColor: NSColor = Palette.text {
+        didSet { restyle() }
+    }
     private(set) var buttons: [ChoiceButton] = []
     private let settings: WriterSettings
     /// The dot before each button but the first.
@@ -238,6 +547,7 @@ final class ChoiceRow: NSView {
         for dot in dots { dot.font = font }
         for (index, button) in buttons.enumerated() {
             button.font = font
+            button.chosenColor = chosenColor
             button.isChosen = options[index].id == selected
         }
         invalidateIntrinsicContentSize()
@@ -304,6 +614,9 @@ final class ChoiceButton: NSButton {
     var isLocked = false {
         didSet { style() }
     }
+    var chosenColor: NSColor = Palette.text {
+        didSet { style() }
+    }
 
     convenience init(title: String, target: AnyObject, action: Selector) {
         self.init(frame: .zero)
@@ -319,7 +632,7 @@ final class ChoiceButton: NSButton {
 
     private func style() {
         let font = font ?? NSFont.systemFont(ofSize: 14)
-        let color = isChosen ? Palette.text : Palette.secondary
+        let color = isChosen ? chosenColor : Palette.secondary
         let styled = NSMutableAttributedString(string: name, attributes: [.font: font, .foregroundColor: color])
         if isLocked, let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: font.pointSize * 0.6, weight: .regular)) {
