@@ -182,6 +182,45 @@ final class TestAccess: PackAccess {
         #expect(library.trial == nil)
     }
 
+    /// The offer's alert closes the popover; a try keeps playing behind it, so buying keeps it.
+    @Test func tryOutlastsThePanelWhileOffered() {
+        let (library, access) = lockedLibrary()
+        let settings = settings()
+        let panel = AtmospherePanel(settings: settings, library: library)
+        _ = panel.view
+        panel.tabs.buttons[1].performClick(nil)
+        panel.ambientChoices.buttons[0].performClick(nil)
+        panel.unlockButton.performClick(nil)
+        panel.viewWillDisappear()
+        #expect(library.trial?.id == "hum")
+        access.unlocked.insert("extra")
+        library.changed()
+        #expect(settings.ambientChoice == "hum" && settings.ambientSound)
+    }
+
+    /// Switching to a taller page grows the popover to fit, rather than cutting the page off.
+    @Test func popoverFollowsThePagesHeight() async throws {
+        let (library, _) = lockedLibrary()
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 600, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        let anchor = NSView(frame: NSRect(x: 280, y: 20, width: 40, height: 20))
+        window.contentView!.addSubview(anchor)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let panel = AtmospherePanel(settings: settings(), library: library)
+        let popover = NSPopover()
+        popover.animates = false
+        popover.contentViewController = panel
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        defer { popover.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        let before = popover.contentSize.height
+        panel.tabs.buttons[1].performClick(nil)
+        try await Task.sleep(for: .milliseconds(300))
+        let fitting = panel.view.fittingSize.height
+        #expect(fitting > before + 20, "the locked page should be taller")
+        #expect(abs(popover.contentSize.height - fitting) < 1, "popover \(popover.contentSize.height), page \(fitting)")
+    }
+
     /// With only Fallow's own pack, there are no tabs and no "Now:" line: the panel as before.
     @Test func noTabsWithOnlyFallow() {
         let library = Library()

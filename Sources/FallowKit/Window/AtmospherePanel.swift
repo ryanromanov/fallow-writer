@@ -30,6 +30,9 @@ final class AtmospherePanel: NSViewController {
     private var ambientVolume: NSView!, keysVolume: NSView!
     private let note = NSTextField(labelWithString: "Sounds best with headphones")
     private var countdown: Timer?
+    /// Set once Unlock is clicked: the offer's alert closes the popover, and a try should keep
+    /// playing behind it (its own timer still ends it), so buying keeps what was being tried.
+    private var isOffering = false
 
     /// The pack whose page is showing.
     private(set) var shownPack: Pack
@@ -136,8 +139,8 @@ final class AtmospherePanel: NSViewController {
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
-        // A try lasts only while the panel is open.
-        library.endTrial()
+        // A try lasts only while the panel is open, or while its pack is being offered.
+        if !isOffering { library.endTrial() }
     }
 
     /// Shows one pack's page. Switching pages ends a try.
@@ -214,6 +217,7 @@ final class AtmospherePanel: NSViewController {
     }
 
     @objc private func unlock() {
+        isOffering = true
         library.access.requestUnlock(shownPack)
     }
 
