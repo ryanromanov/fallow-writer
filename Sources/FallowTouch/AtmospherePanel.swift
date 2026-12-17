@@ -58,6 +58,8 @@ struct AtmospherePanel: View {
     var links: [PanelLink] = []
     /// The pack whose page is showing; nil until the panel opens, then the scene's pack.
     @State private var shownPackID: String?
+    /// A locked pack's prices from the store, by pack id, once they've come.
+    @State private var prices: [String: PackPrices] = [:]
     @Environment(\.colorScheme) private var colorScheme
 
     /// `openOn` shows a given pack's page first, rather than the scene's pack.
@@ -233,17 +235,31 @@ struct AtmospherePanel: View {
         Text(trialLine(trial, in: pack))
             .font(Font(settings.chromeFont(size: 12)).italic())
             .foregroundStyle(Color(Palette.caret))
-        Button {
-            library.access.requestUnlock(pack)
-        } label: {
-            Text("Unlock \(pack.title)…")
-                .font(Font(settings.chromeFont(size: 14)))
-                .foregroundStyle(Color(Palette.page))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Color(Palette.text), in: RoundedRectangle(cornerRadius: 8))
+        // With the store's prices, buy the pack or everything here; until they come, offer it.
+        let price = prices[pack.id]
+        HStack(spacing: 16) {
+            Button {
+                if price != nil { library.access.buy(pack, everything: false) } else { library.access.requestUnlock(pack) }
+            } label: {
+                Text(price.map { "Unlock \(pack.title) · \($0.pack)" } ?? "Unlock \(pack.title)…")
+                    .font(Font(settings.chromeFont(size: 14)))
+                    .foregroundStyle(Color(Palette.page))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Color(Palette.text), in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            if let everything = price?.everything {
+                Button("Everything · \(everything)") { library.access.buy(pack, everything: true) }
+                    .buttonStyle(.plain)
+                    .font(Font(settings.chromeFont(size: 13)))
+                    .foregroundStyle(Color(Palette.text).opacity(0.7))
+                    .frame(minHeight: 44)
+            }
         }
-        .buttonStyle(.plain)
+        .task(id: pack.id) {
+            if let found = await library.access.prices(for: pack) { prices[pack.id] = found }
+        }
     }
 
     private func trialLine(_ trial: Library.Trial?, in pack: Pack) -> String {

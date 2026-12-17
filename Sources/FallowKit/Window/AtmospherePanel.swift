@@ -26,6 +26,9 @@ final class AtmospherePanel: NSViewController {
     let previews = NSStackView()
     let tryingLabel = NSTextField(labelWithString: "")
     let unlockButton = FilledButton()
+    let everythingButton = NSButton(title: "", target: nil, action: nil)
+    /// The shown pack's prices, once the store has them.
+    private(set) var prices: PackPrices?
     private var headings: [(label: NSTextField, title: String)] = []
     private var ambientVolume: NSView!, keysVolume: NSView!
     private let note = NSTextField(labelWithString: "Sounds best with headphones")
@@ -96,6 +99,13 @@ final class AtmospherePanel: NSViewController {
         previews.alignment = .top
         unlockButton.target = self
         unlockButton.action = #selector(unlock)
+        everythingButton.isBordered = false
+        everythingButton.target = self
+        everythingButton.action = #selector(unlockEverything)
+        let buying = NSStackView(views: [unlockButton, everythingButton])
+        buying.orientation = .horizontal
+        buying.spacing = 14
+        buying.alignment = .centerY
 
         let top = NSStackView(views: [tabs, nowLabel])
         top.orientation = .vertical
@@ -108,7 +118,7 @@ final class AtmospherePanel: NSViewController {
             section("Ambient", [ambientChoices, ambientVolume]),
             section("Keystrokes", [keysChoices, keysVolume]),
             tryingLabel,
-            unlockButton,
+            buying,
             note,
         ])
         stack.orientation = .vertical
@@ -147,8 +157,22 @@ final class AtmospherePanel: NSViewController {
     func show(_ pack: Pack) {
         library.endTrial()
         shownPack = pack
+        prices = nil
         fillChoices()
         refresh()
+        loadPrices()
+    }
+
+    /// Asks the store for a locked pack's prices, for its buttons; until they come, Unlock offers it.
+    private func loadPrices() {
+        guard showsLockedPage else { return }
+        let pack = shownPack, access = library.access
+        Task { @MainActor [weak self] in
+            let found = await access.prices(for: pack)
+            guard let self, shownPack.id == pack.id else { return }
+            prices = found
+            refresh()
+        }
     }
 
     /// The shown pack's scenes and sounds: chosen from on an unlocked pack's page, tried or
@@ -184,13 +208,12 @@ final class AtmospherePanel: NSViewController {
         previews.isHidden = !showStills
         sceneChoices.isHidden = showStills
         summaryLabel.isHidden = !locked
-        unlockButton.isHidden = !locked
+        unlockButton.superview?.isHidden = !locked
         ambientVolume.isHidden = locked
         keysVolume.isHidden = locked
         let summary = library.access.summary(of: shownPack) ?? ""
         let tryable = !shownPack.ambiences.isEmpty || !shownPack.keystrokeSets.isEmpty
         summaryLabel.stringValue = [summary, tryable ? "Click a sound to try it." : ""].filter { !$0.isEmpty }.joined(separator: " ")
-        unlockButton.title = "Unlock \(shownPack.title)…"
     }
 
     static let previewSpacing: CGFloat = 8
@@ -203,6 +226,7 @@ final class AtmospherePanel: NSViewController {
         shownPack = library.packs.first { $0.id == shownPack.id } ?? library.openingPack(settings)
         fillChoices()
         refresh()
+        if prices == nil { loadPrices() }
     }
 
     @objc private func trialChanged() {
@@ -218,7 +242,12 @@ final class AtmospherePanel: NSViewController {
 
     @objc private func unlock() {
         isOffering = true
-        library.access.requestUnlock(shownPack)
+        if prices != nil { library.access.buy(shownPack, everything: false) } else { library.access.requestUnlock(shownPack) }
+    }
+
+    @objc private func unlockEverything() {
+        isOffering = true
+        library.access.buy(shownPack, everything: true)
     }
 
     /// The system's serif (New York), for Fallow's own name and artwork.
@@ -268,6 +297,11 @@ final class AtmospherePanel: NSViewController {
         summaryLabel.font = settings.chromeFont(size: 13)
         tryingLabel.font = settings.chromeFont(size: 12, italic: true)
         unlockButton.font = settings.chromeFont(size: 13)
+        unlockButton.title = prices.map { "Unlock \(shownPack.title) · \($0.pack)" } ?? "Unlock \(shownPack.title)…"
+        everythingButton.isHidden = !locked || prices?.everything == nil
+        everythingButton.attributedTitle = NSAttributedString(string: "Everything · \(prices?.everything ?? "")", attributes: [
+            .font: settings.chromeFont(size: 12), .foregroundColor: Palette.text.withAlphaComponent(0.7),
+        ])
 
         let trial = library.trial.flatMap { trial in shownPack.ambiences.contains { $0.id == trial.id } || shownPack.keystrokeSets.contains { $0.id == trial.id } ? trial : nil }
         // The line keeps its place on a locked page, so starting a try doesn't move the panel.

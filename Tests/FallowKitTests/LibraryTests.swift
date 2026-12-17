@@ -13,6 +13,7 @@ final class TestAccess: PackAccess {
 }
 
 @Suite @MainActor struct LibraryTests {
+
     static let sample = Scenery(
         id: "sample", title: "Sample",
         light: ScenePalette(top: 0xF4F6F8, middle: 0xEAEEF2, bottom: 0xDDE3EA, glow: 0xFFFFFF, glowAlpha: 0.4),
@@ -157,7 +158,7 @@ final class TestAccess: PackAccess {
 
         access.unlocked.insert("extra")
         library.changed()
-        #expect(!panel.showsLockedPage && panel.unlockButton.isHidden && panel.tryingLabel.isHidden)
+        #expect(!panel.showsLockedPage && panel.unlockButton.superview!.isHidden && panel.tryingLabel.isHidden)
         #expect(settings.ambientChoice == "hum" && panel.ambientChoices.buttons[0].isChosen)
         #expect(panel.ambientChoices.buttons.map(\.name) == ["Hum", "Off"])
         panel.sceneChoices.buttons[0].performClick(nil)
@@ -198,27 +199,45 @@ final class TestAccess: PackAccess {
         #expect(settings.ambientChoice == "hum" && settings.ambientSound)
     }
 
-    /// Switching to a taller page grows the popover to fit, rather than cutting the page off.
-    @Test func popoverFollowsThePagesHeight() async throws {
+    /// Switching to a taller page grows the panel's size, which the popover follows. (A real
+    /// popover in a test quits the test process early while reporting success, so none is shown.)
+    @Test func panelSizeFollowsThePage() {
         let (library, _) = lockedLibrary()
-        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 600, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
-        let anchor = NSView(frame: NSRect(x: 280, y: 20, width: 40, height: 20))
-        window.contentView!.addSubview(anchor)
-        window.orderFrontRegardless()
-        defer { window.close() }
         let panel = AtmospherePanel(settings: settings(), library: library)
-        let popover = NSPopover()
-        popover.animates = false
-        popover.contentViewController = panel
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-        defer { popover.close() }
-        try await Task.sleep(for: .milliseconds(300))
-        let before = popover.contentSize.height
+        let owned = panel.view.fittingSize
         panel.tabs.buttons[1].performClick(nil)
-        try await Task.sleep(for: .milliseconds(300))
-        let fitting = panel.view.fittingSize.height
-        #expect(fitting > before + 20, "the locked page should be taller")
-        #expect(abs(popover.contentSize.height - fitting) < 1, "popover \(popover.contentSize.height), page \(fitting)")
+        let locked = panel.view.fittingSize
+        #expect(locked.height > owned.height + 20)
+        #expect(locked.width == owned.width)
+        panel.tabs.buttons[0].performClick(nil)
+        #expect(panel.view.fittingSize == owned)
+    }
+
+    /// With the store's prices, the page buys the pack or everything directly.
+    @Test func lockedPageShowsPricesAndBuys() async throws {
+        final class Priced: PackAccess {
+            var bought: [(String, Bool)] = []
+            var offered = 0
+            func isUnlocked(_ pack: Pack) -> Bool { pack.id == "fallow" }
+            func requestUnlock(_ pack: Pack) { offered += 1 }
+            func prices(for pack: Pack) async -> PackPrices? { PackPrices(pack: "$0.99", everything: "$2.99") }
+            func buy(_ pack: Pack, everything: Bool) { bought.append((pack.id, everything)) }
+        }
+        let library = Library()
+        let access = Priced()
+        library.access = access
+        library.register(Self.extra)
+        let panel = AtmospherePanel(settings: settings(), library: library)
+        _ = panel.view
+        panel.tabs.buttons[1].performClick(nil)
+        #expect(panel.unlockButton.title == "Unlock Extra…" || panel.prices != nil)
+        for _ in 0..<50 where panel.prices == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(panel.unlockButton.title == "Unlock Extra · $0.99")
+        #expect(!panel.everythingButton.isHidden && panel.everythingButton.attributedTitle.string == "Everything · $2.99")
+        panel.unlockButton.performClick(nil)
+        panel.everythingButton.performClick(nil)
+        #expect(access.bought.map(\.0) == ["extra", "extra"] && access.bought.map(\.1) == [false, true])
+        #expect(access.offered == 0)
     }
 
     /// With only Fallow's own pack, there are no tabs and no "Now:" line: the panel as before.
@@ -227,7 +246,7 @@ final class TestAccess: PackAccess {
         let panel = AtmospherePanel(settings: settings(), library: library)
         _ = panel.view
         #expect(panel.tabs.isHidden && panel.nowLabel.isHidden)
-        #expect(panel.unlockButton.isHidden && panel.previews.isHidden)
+        #expect(panel.unlockButton.superview!.isHidden && panel.previews.isHidden)
     }
 
     /// A locked pack whose scenes all have stills shows them in place of the scenes' names.
