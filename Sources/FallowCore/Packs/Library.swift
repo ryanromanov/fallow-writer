@@ -102,13 +102,13 @@ public protocol PackAccess: AnyObject {
     func buy(_ pack: Pack, everything: Bool)
 }
 
-/// A pack's price and the price of every pack together, as display strings ("$0.99").
+/// A pack's price and the price of every pack together, as display strings ("$0.99"). Either
+/// can be missing: a pack not yet on sale, or no everything bundle.
 public struct PackPrices: Equatable, Sendable {
-    public let pack: String
-    /// Nil if there's no everything bundle for sale.
+    public let pack: String?
     public let everything: String?
 
-    public init(pack: String, everything: String?) {
+    public init(pack: String?, everything: String?) {
         self.pack = pack
         self.everything = everything
     }

@@ -239,9 +239,9 @@ struct AtmospherePanel: View {
         let price = prices[pack.id]
         HStack(spacing: 16) {
             Button {
-                if price != nil { library.access.buy(pack, everything: false) } else { library.access.requestUnlock(pack) }
+                if price?.pack != nil { library.access.buy(pack, everything: false) } else { library.access.requestUnlock(pack) }
             } label: {
-                Text(price.map { "Unlock \(pack.title) · \($0.pack)" } ?? "Unlock \(pack.title)…")
+                Text(price?.pack.map { "Unlock \(pack.title) · \($0)" } ?? "Unlock \(pack.title)…")
                     .font(Font(settings.chromeFont(size: 14)))
                     .foregroundStyle(Color(Palette.page))
                     .padding(.horizontal, 14)

@@ -36,6 +36,9 @@ final class AtmospherePanel: NSViewController {
     /// Set once Unlock is clicked: the offer's alert closes the popover, and a try should keep
     /// playing behind it (its own timer still ends it), so buying keeps what was being tried.
     private var isOffering = false
+    /// Everything in the panel, inside its padding.
+    private var stack: NSStackView!
+    static let padding = NSEdgeInsets(top: 16, left: 18, bottom: 14, right: 18)
 
     /// The pack whose page is showing.
     private(set) var shownPack: Pack
@@ -111,7 +114,7 @@ final class AtmospherePanel: NSViewController {
         top.orientation = .vertical
         top.alignment = .leading
         top.spacing = 8
-        let stack = NSStackView(views: [
+        stack = NSStackView(views: [
             top,
             summaryLabel,
             section("Scene", [sceneChoices, previews]),
@@ -129,10 +132,10 @@ final class AtmospherePanel: NSViewController {
         let container = NSView()
         container.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.padding.top),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Self.padding.bottom),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.padding.left),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.padding.right),
             // The same width on every page, so switching tabs never makes the panel jump sideways.
             stack.widthAnchor.constraint(equalToConstant: ChoiceRow.maxWidth),
         ])
@@ -242,7 +245,7 @@ final class AtmospherePanel: NSViewController {
 
     @objc private func unlock() {
         isOffering = true
-        if prices != nil { library.access.buy(shownPack, everything: false) } else { library.access.requestUnlock(shownPack) }
+        if prices?.pack != nil { library.access.buy(shownPack, everything: false) } else { library.access.requestUnlock(shownPack) }
     }
 
     @objc private func unlockEverything() {
@@ -283,7 +286,21 @@ final class AtmospherePanel: NSViewController {
         return row
     }
 
+    /// Tells the popover the page's size, so it shrinks for a shorter page as well as growing
+    /// for a taller one; on its own it only grows, leaving a short page stretched.
+    ///
+    /// Measured from the content, not the panel's own view, whose fitting size includes the
+    /// frame it already has: back on a short page, that would keep the tall page's height.
+    private func fitToPage() {
+        guard let stack else { return }
+        let content = stack.fittingSize
+        let size = NSSize(width: content.width + Self.padding.left + Self.padding.right,
+                          height: content.height + Self.padding.top + Self.padding.bottom)
+        if preferredContentSize != size { preferredContentSize = size }
+    }
+
     @objc private func refresh() {
+        defer { fitToPage() }
         let locked = showsLockedPage
         for (label, title) in headings {
             label.attributedStringValue = NSAttributedString(string: title.uppercased(), attributes: [
@@ -297,7 +314,7 @@ final class AtmospherePanel: NSViewController {
         summaryLabel.font = settings.chromeFont(size: 13)
         tryingLabel.font = settings.chromeFont(size: 12, italic: true)
         unlockButton.font = settings.chromeFont(size: 13)
-        unlockButton.title = prices.map { "Unlock \(shownPack.title) · \($0.pack)" } ?? "Unlock \(shownPack.title)…"
+        unlockButton.title = prices?.pack.map { "Unlock \(shownPack.title) · \($0)" } ?? "Unlock \(shownPack.title)…"
         everythingButton.isHidden = !locked || prices?.everything == nil
         everythingButton.attributedTitle = NSAttributedString(string: "Everything · \(prices?.everything ?? "")", attributes: [
             .font: settings.chromeFont(size: 12), .foregroundColor: Palette.text.withAlphaComponent(0.7),
@@ -448,7 +465,13 @@ final class PreviewTile: NSStackView {
             picture.heightAnchor.constraint(equalToConstant: (width * 2 / 3).rounded()),
         ])
         let caption = NSTextField(labelWithString: title)
-        caption.font = settings.chromeFont(size: 11)
+        // A size smaller for a name that wouldn't otherwise fit under its still.
+        var font = settings.chromeFont(size: 11)
+        if (title as NSString).size(withAttributes: [.font: font]).width > width {
+            font = settings.chromeFont(size: 10)
+        }
+        caption.font = font
+        caption.allowsDefaultTighteningForTruncation = true
         caption.textColor = Palette.secondary
         caption.lineBreakMode = .byTruncatingTail
         caption.widthAnchor.constraint(lessThanOrEqualToConstant: width).isActive = true

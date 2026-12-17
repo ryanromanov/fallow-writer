@@ -204,13 +204,18 @@ final class TestAccess: PackAccess {
     @Test func panelSizeFollowsThePage() {
         let (library, _) = lockedLibrary()
         let panel = AtmospherePanel(settings: settings(), library: library)
-        let owned = panel.view.fittingSize
+        _ = panel.view
+        let owned = panel.preferredContentSize
         panel.tabs.buttons[1].performClick(nil)
-        let locked = panel.view.fittingSize
+        let locked = panel.preferredContentSize
         #expect(locked.height > owned.height + 20)
         #expect(locked.width == owned.width)
+        // Laid out at the tall page's size, as the popover leaves it, the short page still asks
+        // for its own height.
+        panel.view.setFrameSize(locked)
+        panel.view.layoutSubtreeIfNeeded()
         panel.tabs.buttons[0].performClick(nil)
-        #expect(panel.view.fittingSize == owned)
+        #expect(panel.preferredContentSize == owned)
     }
 
     /// With the store's prices, the page buys the pack or everything directly.
@@ -238,6 +243,41 @@ final class TestAccess: PackAccess {
         panel.everythingButton.performClick(nil)
         #expect(access.bought.map(\.0) == ["extra", "extra"] && access.bought.map(\.1) == [false, true])
         #expect(access.offered == 0)
+    }
+
+    /// Back on a shorter page, the panel asks for less room again, so the popover shrinks.
+    @Test func panelShrinksBackForAShorterPage() {
+        let (library, _) = lockedLibrary()
+        let panel = AtmospherePanel(settings: settings(), library: library)
+        _ = panel.view
+        let short = panel.preferredContentSize
+        #expect(short.height > 0)
+        panel.tabs.buttons[1].performClick(nil)
+        #expect(panel.preferredContentSize.height > short.height + 20)
+        panel.tabs.buttons[0].performClick(nil)
+        #expect(panel.preferredContentSize == short)
+    }
+
+    /// A pack not yet on sale still shows everything's price, with Unlock offering the pack.
+    @Test func everythingShowsWithoutThePacksPrice() async throws {
+        final class Half: PackAccess {
+            var offered = 0
+            func isUnlocked(_ pack: Pack) -> Bool { pack.id == "fallow" }
+            func requestUnlock(_ pack: Pack) { offered += 1 }
+            func prices(for pack: Pack) async -> PackPrices? { PackPrices(pack: nil, everything: "$2.99") }
+        }
+        let library = Library()
+        let access = Half()
+        library.access = access
+        library.register(Self.extra)
+        let panel = AtmospherePanel(settings: settings(), library: library)
+        _ = panel.view
+        panel.tabs.buttons[1].performClick(nil)
+        for _ in 0..<50 where panel.prices == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(panel.unlockButton.title == "Unlock Extra…")
+        #expect(!panel.everythingButton.isHidden)
+        panel.unlockButton.performClick(nil)
+        #expect(access.offered == 1)
     }
 
     /// With only Fallow's own pack, there are no tabs and no "Now:" line: the panel as before.
