@@ -697,6 +697,8 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         // The popover paints the background, so that its tail matches the rest of it.
         panel.view.backgroundColor = .clear
         panel.preferredContentSize = panel.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
+        // Pack pages differ in height, so the popover follows the page shown.
+        panel.sizingOptions = .preferredContentSize
         if let popover = panel.popoverPresentationController {
             popover.sourceView = soundButton
             popover.permittedArrowDirections = [.down]
