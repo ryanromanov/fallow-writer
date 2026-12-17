@@ -508,7 +508,7 @@ final class FilledButton: NSButton {
 
     private func restyle() {
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: font ?? NSFont.systemFont(ofSize: 13), .foregroundColor: outlined ? Palette.text : NSColor.windowBackgroundColor,
+            .font: font ?? NSFont.systemFont(ofSize: 13), .foregroundColor: outlined ? Palette.text : Palette.onText,
         ])
         invalidateIntrinsicContentSize()
     }
