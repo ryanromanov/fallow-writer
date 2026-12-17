@@ -236,26 +236,33 @@ struct AtmospherePanel: View {
             .font(Font(settings.chromeFont(size: 12)).italic())
             .foregroundStyle(Color(Palette.caret))
         // With the store's prices, buy the pack or everything here; until they come, offer it.
+        // Side by side where they fit, else one over the other.
         let price = prices[pack.id]
-        HStack(spacing: 16) {
-            Button {
-                if price?.pack != nil { library.access.buy(pack, everything: false) } else { library.access.requestUnlock(pack) }
-            } label: {
-                Text(price?.pack.map { "Unlock \(pack.title) · \($0)" } ?? "Unlock \(pack.title)…")
+        let unlock = Button {
+            if price?.pack != nil { library.access.buy(pack, everything: false) } else { library.access.requestUnlock(pack) }
+        } label: {
+            Text(price?.pack.map { "Unlock \(pack.title) · \($0)" } ?? "Unlock \(pack.title)")
+                .font(Font(settings.chromeFont(size: 14)))
+                .foregroundStyle(Color(Palette.page))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color(Palette.text), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        let everything = price?.everything.map { everything in
+            Button { library.access.buy(pack, everything: true) } label: {
+                Text("Everything · \(everything)")
                     .font(Font(settings.chromeFont(size: 14)))
-                    .foregroundStyle(Color(Palette.page))
-                    .padding(.horizontal, 14)
+                    .foregroundStyle(Color(Palette.text))
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .background(Color(Palette.text), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(Palette.text).opacity(0.45), lineWidth: 1))
             }
             .buttonStyle(.plain)
-            if let everything = price?.everything {
-                Button("Everything · \(everything)") { library.access.buy(pack, everything: true) }
-                    .buttonStyle(.plain)
-                    .font(Font(settings.chromeFont(size: 13)))
-                    .foregroundStyle(Color(Palette.text).opacity(0.7))
-                    .frame(minHeight: 44)
-            }
+        }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { unlock; everything }.fixedSize()
+            VStack(alignment: .leading, spacing: 10) { unlock; everything }
         }
         .task(id: pack.id) {
             if let found = await library.access.prices(for: pack) { prices[pack.id] = found }

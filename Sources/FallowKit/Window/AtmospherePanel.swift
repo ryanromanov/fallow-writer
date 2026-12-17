@@ -26,7 +26,7 @@ final class AtmospherePanel: NSViewController {
     let previews = NSStackView()
     let tryingLabel = NSTextField(labelWithString: "")
     let unlockButton = FilledButton()
-    let everythingButton = NSButton(title: "", target: nil, action: nil)
+    let everythingButton = FilledButton(outlined: true)
     /// The shown pack's prices, once the store has them.
     private(set) var prices: PackPrices?
     private var headings: [(label: NSTextField, title: String)] = []
@@ -102,12 +102,11 @@ final class AtmospherePanel: NSViewController {
         previews.alignment = .top
         unlockButton.target = self
         unlockButton.action = #selector(unlock)
-        everythingButton.isBordered = false
         everythingButton.target = self
         everythingButton.action = #selector(unlockEverything)
         let buying = NSStackView(views: [unlockButton, everythingButton])
         buying.orientation = .horizontal
-        buying.spacing = 14
+        buying.spacing = 10
         buying.alignment = .centerY
 
         let top = NSStackView(views: [tabs, nowLabel])
@@ -314,11 +313,16 @@ final class AtmospherePanel: NSViewController {
         summaryLabel.font = settings.chromeFont(size: 13)
         tryingLabel.font = settings.chromeFont(size: 12, italic: true)
         unlockButton.font = settings.chromeFont(size: 13)
-        unlockButton.title = prices?.pack.map { "Unlock \(shownPack.title) · \($0)" } ?? "Unlock \(shownPack.title)…"
+        unlockButton.title = prices?.pack.map { "Unlock \(shownPack.title) · \($0)" } ?? "Unlock \(shownPack.title)"
         everythingButton.isHidden = !locked || prices?.everything == nil
-        everythingButton.attributedTitle = NSAttributedString(string: "Everything · \(prices?.everything ?? "")", attributes: [
-            .font: settings.chromeFont(size: 12), .foregroundColor: Palette.text.withAlphaComponent(0.7),
-        ])
+        everythingButton.font = settings.chromeFont(size: 13)
+        everythingButton.title = "Everything · \(prices?.everything ?? "")"
+        // Side by side where they fit (a longer name or price may not), else one over the other.
+        if let buying = unlockButton.superview as? NSStackView {
+            let wide = unlockButton.intrinsicContentSize.width + buying.spacing + everythingButton.intrinsicContentSize.width
+            buying.orientation = everythingButton.isHidden || wide <= ChoiceRow.maxWidth ? .horizontal : .vertical
+            buying.alignment = buying.orientation == .horizontal ? .centerY : .leading
+        }
 
         let trial = library.trial.flatMap { trial in shownPack.ambiences.contains { $0.id == trial.id } || shownPack.keystrokeSets.contains { $0.id == trial.id } ? trial : nil }
         // The line keeps its place on a locked page, so starting a try doesn't move the panel.
@@ -483,10 +487,13 @@ final class PreviewTile: NSStackView {
     }
 }
 
-/// The Unlock button: the page's one filled control, in the text's ink on the page's paper.
+/// The buy buttons: Unlock filled with the text's ink, Everything outlined in it.
 final class FilledButton: NSButton {
-    convenience init() {
+    private(set) var outlined = false
+
+    convenience init(outlined: Bool = false) {
         self.init(frame: .zero)
+        self.outlined = outlined
         isBordered = false
         wantsLayer = true
         setButtonType(.momentaryPushIn)
@@ -501,20 +508,26 @@ final class FilledButton: NSButton {
 
     private func restyle() {
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: font ?? NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.windowBackgroundColor,
+            .font: font ?? NSFont.systemFont(ofSize: 13), .foregroundColor: outlined ? Palette.text : NSColor.windowBackgroundColor,
         ])
         invalidateIntrinsicContentSize()
     }
 
     override var intrinsicContentSize: NSSize {
         let size = attributedTitle.size()
-        return NSSize(width: ceil(size.width) + 28, height: ceil(size.height) + 14)
+        return NSSize(width: ceil(size.width) + 24, height: ceil(size.height) + 14)
     }
 
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         layer?.cornerRadius = 7
-        layer?.backgroundColor = (isHighlighted ? Palette.text.withAlphaComponent(0.8) : Palette.text).cgColor
+        if outlined {
+            layer?.borderWidth = 1
+            layer?.borderColor = Palette.text.withAlphaComponent(0.45).cgColor
+            layer?.backgroundColor = (isHighlighted ? Palette.text.withAlphaComponent(0.08) : .clear).cgColor
+        } else {
+            layer?.backgroundColor = (isHighlighted ? Palette.text.withAlphaComponent(0.8) : Palette.text).cgColor
+        }
     }
 
     override func resetCursorRects() {

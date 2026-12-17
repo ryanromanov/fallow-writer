@@ -139,7 +139,7 @@ final class TestAccess: PackAccess {
 
         panel.tabs.buttons[1].performClick(nil)
         #expect(panel.shownPack.id == "extra" && panel.showsLockedPage)
-        #expect(!panel.unlockButton.isHidden && panel.unlockButton.title == "Unlock Extra…")
+        #expect(!panel.unlockButton.isHidden && panel.unlockButton.title == "Unlock Extra")
         #expect(panel.ambientChoices.buttons.map(\.name) == ["Hum"])
         #expect(panel.sceneChoices.buttons.allSatisfy { !$0.isLocked && !$0.isChosen })
         // No still for Sample, so its name stands in, and choosing it offers the pack.
@@ -235,10 +235,10 @@ final class TestAccess: PackAccess {
         let panel = AtmospherePanel(settings: settings(), library: library)
         _ = panel.view
         panel.tabs.buttons[1].performClick(nil)
-        #expect(panel.unlockButton.title == "Unlock Extra…" || panel.prices != nil)
+        #expect(panel.unlockButton.title == "Unlock Extra" || panel.prices != nil)
         for _ in 0..<50 where panel.prices == nil { try await Task.sleep(for: .milliseconds(20)) }
         #expect(panel.unlockButton.title == "Unlock Extra · $0.99")
-        #expect(!panel.everythingButton.isHidden && panel.everythingButton.attributedTitle.string == "Everything · $2.99")
+        #expect(!panel.everythingButton.isHidden && panel.everythingButton.title == "Everything · $2.99")
         panel.unlockButton.performClick(nil)
         panel.everythingButton.performClick(nil)
         #expect(access.bought.map(\.0) == ["extra", "extra"] && access.bought.map(\.1) == [false, true])
@@ -274,7 +274,7 @@ final class TestAccess: PackAccess {
         _ = panel.view
         panel.tabs.buttons[1].performClick(nil)
         for _ in 0..<50 where panel.prices == nil { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(panel.unlockButton.title == "Unlock Extra…")
+        #expect(panel.unlockButton.title == "Unlock Extra")
         #expect(!panel.everythingButton.isHidden)
         panel.unlockButton.performClick(nil)
         #expect(access.offered == 1)
