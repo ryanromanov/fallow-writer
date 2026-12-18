@@ -63,8 +63,10 @@ package final class SceneLayers {
     package var motionLayers: [CALayer] { moving.flatMap { $0.holder.sublayers ?? [] } }
 
     /// Paints a scene's id, or Drift's, in the light or dark palette. Does nothing if that's
-    /// what's painted already.
+    /// what's painted already. A night-only scene always paints dark, so the window turning dark
+    /// or back around it doesn't repaint it.
     package func paint(_ choice: String, dark: Bool, animated: Bool) {
+        let dark = dark || library.isNightOnly(choice)
         if let painted, painted.choice == choice, painted.dark == dark { return }
         let before = painted?.choice
         painted = (choice, dark)

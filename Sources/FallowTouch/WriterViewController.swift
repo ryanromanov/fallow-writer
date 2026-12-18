@@ -576,8 +576,12 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         textView.typingAttributes = attributes
         textView.selectedRange = selection
         statusLabel.font = settings.chromeFont(size: 12)
+        // As on the Mac: the scene changes first when going to a night-only one, the appearance
+        // first when leaving one, so the old scene never repaints in the other appearance.
+        let toNight = library.isNightOnly(settings.sceneChoice)
+        if toNight { sceneView.choice = settings.sceneChoice }
         matchScene()
-        sceneView.choice = settings.sceneChoice
+        if !toNight { sceneView.choice = settings.sceneChoice }
         view.setNeedsLayout()
         if settings.typewriterScrolling { centerInsertionPoint(animated: false) }
     }

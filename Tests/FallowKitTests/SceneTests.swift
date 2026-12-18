@@ -145,6 +145,44 @@ struct TestMotion: SceneMotion {
         #expect(controller.window!.appearance == nil)
     }
 
+    /// Going from a light scene to a night-only one crossfades from the light scene as it was:
+    /// the window turning dark mustn't repaint it dark first. And back again, the night-only
+    /// scene isn't repainted light before the crossfade.
+    @Test func nightOnlySceneCrossfadesFromTheSceneAsItWas() throws {
+        _ = NSApplication.shared
+        let appearance = NSApp.appearance
+        NSApp.appearance = NSAppearance(named: .aqua)
+        defer { NSApp.appearance = appearance }
+        let name = "FallowNightFade-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        let settings = WriterSettings(defaults: defaults)
+        let controller = WriterWindowController(settings: settings)
+        let library = Library()
+        library.register(Pack(id: "nights", title: "Nights", scenes: [Self.nightOnly]))
+        library.access = { final class All: PackAccess {
+            func isUnlocked(_ pack: Pack) -> Bool { true }
+            func requestUnlock(_ pack: Pack) {}
+        }; return All() }()
+        let background = controller.writerView.backgroundView
+        background.library = library
+        let wash = try #require(background.layer as? CAGradientLayer)
+        func fadesFrom(_ colors: [CGColor]) throws {
+            let fade = try #require(wash.animation(forKey: "crossfade") as? CABasicAnimation)
+            #expect((fade.fromValue as? [CGColor]) == colors)
+        }
+        #expect(!background.effectiveAppearance.isDark)
+        #expect(wash.colors as? [CGColor] == BuiltIn.paper.light.washColors)
+
+        settings.sceneChoice = "night"
+        try fadesFrom(BuiltIn.paper.light.washColors)
+        #expect(wash.colors as? [CGColor] == Self.nightOnly.dark.washColors)
+
+        settings.sceneChoice = "paper"
+        try fadesFrom(Self.nightOnly.dark.washColors)
+        #expect(wash.colors as? [CGColor] == BuiltIn.paper.light.washColors)
+    }
+
     @Test func motionPlaysOnlyForItsScene() {
         let (view, _) = motionView()
         #expect(view.motionLayers.isEmpty)

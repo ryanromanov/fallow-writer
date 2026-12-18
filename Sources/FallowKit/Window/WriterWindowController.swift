@@ -142,8 +142,15 @@ final class WriterWindowController: NSWindowController, NSWindowDelegate, NSText
     @objc private func settingsDidChange() {
         updateSoundButton()
         writerView.statusLabel.font = settings.chromeFont(size: 11)
-        if let window { Self.matchScene(window, settings.sceneChoice, in: writerView.backgroundView.library) }
-        writerView.backgroundView.choice = settings.sceneChoice
+        // Turning the window dark or back repaints the scene on screen in the new appearance, so the
+        // scene changes first when going to a night-only one, and the window first when leaving one:
+        // otherwise the old scene flashes in the other appearance before the crossfade (a light
+        // scene turning dark before Rainy Streets).
+        let background = writerView.backgroundView
+        let toNight = background.library.isNightOnly(settings.sceneChoice)
+        if toNight { background.choice = settings.sceneChoice }
+        if let window { Self.matchScene(window, settings.sceneChoice, in: background.library) }
+        if !toNight { background.choice = settings.sceneChoice }
         writerView.textView.apply(settings)
         writerView.layoutColumn()
         if settings.typewriterScrolling { writerView.centerInsertionPoint(animated: false) }
