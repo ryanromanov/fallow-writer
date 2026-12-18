@@ -52,6 +52,7 @@ final class WriterWindowController: NSWindowController, NSWindowDelegate, NSText
     /// A pack was added or unlocked: Drift may have new scenes, or a saved choice may now show.
     @objc private func libraryDidChange() {
         if let window { Self.matchScene(window, settings.sceneChoice, in: writerView.backgroundView.library) }
+        updateSoundButton()
         writerView.backgroundView.libraryChanged()
     }
 
@@ -79,7 +80,7 @@ final class WriterWindowController: NSWindowController, NSWindowDelegate, NSText
     /// The status line and the whole title bar container: the buttons, plus the tab bar and its
     /// background when there are tabs. In full screen the tab bar stays on screen, so it fades there too.
     private var chromeViews: [NSView] {
-        var views: [NSView] = [writerView.statusLabel, writerView.soundButton]
+        var views: [NSView] = [writerView.statusLabel, writerView.soundButton, writerView.newPackDot]
         if let titlebar = window?.standardWindowButton(.closeButton)?.superview {
             views.append(titlebar.superview ?? titlebar)
         }
@@ -137,6 +138,9 @@ final class WriterWindowController: NSWindowController, NSWindowDelegate, NSText
         let on = settings.ambientSound || settings.keystrokeSounds
         let name = on ? "speaker.wave.2" : "speaker.slash"
         writerView.soundButton.image = NSImage(systemSymbolName: name, accessibilityDescription: on ? "Sound on" : "Sound off")
+        let waiting = writerView.backgroundView.library.hasUnnoticedPack(settings)
+        writerView.newPackDot.isHidden = !waiting
+        writerView.soundButton.setAccessibilityLabel(waiting ? "Scene and sound, new pack" : "Scene and sound")
     }
 
     @objc private func settingsDidChange() {

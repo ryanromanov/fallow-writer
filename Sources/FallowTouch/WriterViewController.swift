@@ -13,6 +13,9 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     let textView = WriterTextView()
     let statusLabel = UILabel()
     let soundButton = UIButton(type: .system)
+    /// Beside the sound button while a new pack waits in the panel (D66).
+    let newPackDot = UIView()
+    static let newPackDotSize: CGFloat = 5
     let documentButton = UIButton(type: .system)
 
     private let settings: WriterSettings
@@ -33,7 +36,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     /// Puts the status line back after a choice made from the keyboard was shown in it.
     private var pendingAnnouncement: DispatchWorkItem?
     /// Fades the status line and buttons while typing.
-    private(set) lazy var fader = ChromeFader { [unowned self] in [statusLabel, soundButton, documentButton] }
+    private(set) lazy var fader = ChromeFader { [unowned self] in [statusLabel, soundButton, newPackDot, documentButton] }
 
     /// Links under the choices in the Scene and Sound panel.
     private let panelLinks: [PanelLink]
@@ -110,7 +113,11 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
             ]),
         ])
 
-        for subview in [sceneView, textView, statusLabel, soundButton, documentButton] as [UIView] {
+        newPackDot.backgroundColor = Palette.caret
+        newPackDot.layer.cornerRadius = Self.newPackDotSize / 2
+        newPackDot.isUserInteractionEnabled = false
+        newPackDot.isHidden = true
+        for subview in [sceneView, textView, statusLabel, soundButton, newPackDot, documentButton] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -132,6 +139,11 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
             soundButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
             soundButton.widthAnchor.constraint(equalToConstant: 44),
             soundButton.heightAnchor.constraint(equalToConstant: 44),
+            // To the right of the speaker, level with its middle.
+            newPackDot.centerYAnchor.constraint(equalTo: soundButton.centerYAnchor),
+            newPackDot.centerXAnchor.constraint(equalTo: soundButton.centerXAnchor, constant: 19),
+            newPackDot.widthAnchor.constraint(equalToConstant: Self.newPackDotSize),
+            newPackDot.heightAnchor.constraint(equalToConstant: Self.newPackDotSize),
             documentButton.centerYAnchor.constraint(equalTo: statusLabel.centerYAnchor),
             documentButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
             documentButton.widthAnchor.constraint(equalToConstant: 44),
@@ -150,6 +162,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         textView.addGestureRecognizer(TwoFingerSwipe(target: self, action: #selector(swiped)))
 
         applySettings()
+        updateNewPackDot()
         updateStatus()
         NotificationCenter.default.addObserver(
             self, selector: #selector(settingsDidChange), name: WriterSettings.didChange, object: settings)
@@ -596,11 +609,21 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         statusLabel.text = WordCounter.status(name: name, words: WordCounter.words(in: textView.text))
     }
 
-    @objc private func settingsDidChange() { applySettings() }
+    @objc private func settingsDidChange() {
+        applySettings()
+        updateNewPackDot()
+    }
 
     @objc private func libraryDidChange() {
         matchScene()
         sceneView.libraryChanged()
+        updateNewPackDot()
+    }
+
+    private func updateNewPackDot() {
+        let waiting = library.hasUnnoticedPack(settings)
+        newPackDot.isHidden = !waiting
+        soundButton.accessibilityLabel = waiting ? "Scene and sound, new pack" : "Scene and sound"
     }
 
     #if DEBUG

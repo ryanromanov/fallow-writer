@@ -92,6 +92,11 @@ struct AtmospherePanel: View {
             ScrollView { content(spacing: 12) }
         }
         .frame(width: 320)
+        // Opening the panel notices its new packs, and opens the page it shows (D66).
+        .onAppear {
+            library.noticeNewPacks(settings)
+            library.openedPage(of: shownPack, settings)
+        }
         // A try lasts only while the panel is open.
         .onDisappear { library.endTrial() }
     }
@@ -152,27 +157,39 @@ struct AtmospherePanel: View {
         .frame(width: 320, alignment: .leading)
     }
 
+    private var tabFont: UIFont { settings.chromeFont(size: 16) }
+
     /// The pack names, the shown one in full ink over a short brown line, on a hairline.
     private func tabs(current: Pack) -> some View {
         HStack(spacing: 18) {
             ForEach(library.packs, id: \.id) { pack in
                 let isShown = pack.id == current.id
+                let isNew = library.marksNew(pack, settings)
                 Button {
                     library.endTrial()
                     shownPackID = pack.id
+                    library.openedPage(of: pack, settings)
                 } label: {
-                    Text(pack.title)
-                        .foregroundStyle(Color(isShown ? Palette.text : Palette.secondary))
-                        .padding(.bottom, 7)
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(Color(isShown ? Palette.caret : .clear)).frame(height: 1.5)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(pack.title)
+                            .foregroundStyle(Color(isShown ? Palette.text : Palette.secondary))
+                            .padding(.bottom, 7)
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(Color(isShown ? Palette.caret : .clear)).frame(height: 1.5)
+                            }
+                        if isNew {
+                            // A new pack's dot, level with the middle of the name's lowercase letters.
+                            Circle().fill(Color(Palette.caret)).frame(width: 5, height: 5)
+                                .alignmentGuide(.firstTextBaseline) { $0.height / 2 + tabFont.xHeight / 2 }
                         }
+                    }
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(isNew ? "\(pack.title), new" : pack.title)
                 .accessibilityAddTraits(isShown ? [.isSelected] : [])
             }
         }
-        .font(Font(settings.chromeFont(size: 16)))
+        .font(Font(tabFont))
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(Color(Palette.secondary).opacity(0.4)).frame(height: 0.5) }
         .accessibilityElement(children: .contain)

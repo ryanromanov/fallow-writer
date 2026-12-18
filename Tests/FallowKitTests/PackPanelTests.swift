@@ -8,6 +8,52 @@ import Testing
 @Suite @MainActor struct PackPanelTests {
     let tests = LibraryTests()
 
+    static let fresh = Pack(id: "fresh", title: "Fresh", scenes: [Scenery(id: "freshScene", title: "Fresh Scene", light: LibraryTests.sample.light, dark: LibraryTests.sample.dark)], isNew: true)
+
+    /// A new pack's tab has a dot until its page is opened; the sound button has one until the
+    /// panel is opened. Both are remembered, and older packs never get one (D66).
+    @Test func newPackDotsLastUntilSeen() {
+        let (library, _) = tests.lockedLibrary()
+        let settings = tests.settings()
+        library.register(Self.fresh)
+        #expect(library.packs.last?.isNew == true)
+        #expect(library.hasUnnoticedPack(settings))
+
+        let panel = AtmospherePanel(settings: settings, library: library)
+        _ = panel.view
+        #expect(panel.tabs.marked == [2])
+        #expect(panel.tabs.buttons[2].accessibilityLabel() == "Fresh, new")
+        panel.viewWillAppear()
+        #expect(!library.hasUnnoticedPack(settings))
+        #expect(panel.tabs.marked == [2])
+
+        panel.tabs.buttons[2].performClick(nil)
+        #expect(panel.tabs.marked.isEmpty && settings.openedPacks == ["fresh"])
+        let again = AtmospherePanel(settings: settings, library: library)
+        _ = again.view
+        #expect(again.tabs.marked.isEmpty)
+    }
+
+    /// The sound button's dot shows while a new pack waits, and goes once the panel has been opened.
+    @Test func soundButtonDotFollowsTheNewPack() {
+        _ = NSApplication.shared
+        let (library, _) = tests.lockedLibrary()
+        library.register(Self.fresh)
+        let settings = tests.settings()
+        let controller = WriterWindowController(settings: settings)
+        controller.writerView.backgroundView.library = library
+        settings.fontSize = settings.fontSize + 1  // any change refreshes the window
+        #expect(!controller.writerView.newPackDot.isHidden)
+        library.noticeNewPacks(settings)
+        #expect(controller.writerView.newPackDot.isHidden)
+    }
+
+    @Test func noDotWithoutTabs() {
+        let library = Library()
+        let settings = tests.settings()
+        #expect(!library.hasUnnoticedPack(settings))
+    }
+
     @Test func tabsShowOnlyWithMoreThanFallow() {
         #expect(!Library().showsPackTabs)
         #expect(tests.lockedLibrary().0.showsPackTabs)

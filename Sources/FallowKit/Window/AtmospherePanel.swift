@@ -144,6 +144,11 @@ final class AtmospherePanel: NSViewController {
             self, selector: #selector(trialChanged), name: Library.trialDidChange, object: library)
     }
 
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        library.noticeNewPacks(settings)
+    }
+
     override func viewWillDisappear() {
         super.viewWillDisappear()
         // A try lasts only while the panel is open, or while its pack is being offered.
@@ -154,6 +159,7 @@ final class AtmospherePanel: NSViewController {
     func show(_ pack: Pack) {
         library.endTrial()
         shownPack = pack
+        library.openedPage(of: pack, settings)
         fillChoices()
         refresh()
     }
@@ -166,6 +172,7 @@ final class AtmospherePanel: NSViewController {
         nowLabel.isHidden = !library.showsPackTabs
         tabs.titles = packs.map(\.title)
         tabs.selected = packs.firstIndex { $0.id == shownPack.id }
+        markNewPacks()
 
         let locked = showsLockedPage
         // Fallow's own page carries Drift, which moves through every pack's scenes.
@@ -274,8 +281,13 @@ final class AtmospherePanel: NSViewController {
         if preferredContentSize != size { preferredContentSize = size }
     }
 
+    private func markNewPacks() {
+        tabs.marked = Set(library.packs.indices.filter { library.marksNew(library.packs[$0], settings) })
+    }
+
     @objc private func refresh() {
         defer { fitToPage() }
+        markNewPacks()
         let locked = showsLockedPage
         for (label, title) in headings {
             label.attributedStringValue = NSAttributedString(string: title.uppercased(), attributes: [
@@ -336,6 +348,13 @@ final class PackTabs: NSView {
     var selected: Int? {
         didSet { restyle() }
     }
+    /// The tabs of new packs whose pages haven't been opened, each with a dot beside its name.
+    var marked: Set<Int> = [] {
+        didSet { if marked != oldValue { restyle() } }
+    }
+    private var dots: [Int: NewDot] = [:]
+    /// Between a tab's name and its dot.
+    static let dotGap: CGFloat = 3
     var font: NSFont = .systemFont(ofSize: 14) {
         didSet { restyle() }
     }
@@ -376,6 +395,16 @@ final class PackTabs: NSView {
         for (index, button) in buttons.enumerated() {
             button.font = font
             button.isChosen = index == selected
+            if marked.contains(index) { button.setAccessibilityLabel("\(titles[index]), new") }
+        }
+        for (index, dot) in dots where !marked.contains(index) || !buttons.indices.contains(index) {
+            dot.removeFromSuperview()
+            dots[index] = nil
+        }
+        for index in marked where buttons.indices.contains(index) && dots[index] == nil {
+            let dot = NewDot()
+            addSubview(dot)
+            dots[index] = dot
         }
         invalidateIntrinsicContentSize()
         needsLayout = true
@@ -402,16 +431,33 @@ final class PackTabs: NSView {
         return NSSize(width: ChoiceRow.maxWidth, height: buttons.isEmpty ? 0 : height)
     }
 
+    /// Where, from the top of a tab's frame, the middle of its name's lowercase letters falls:
+    /// the button centres about one line of the font, drawing it 1.5 pt higher than that
+    /// (measured from captures).
+    static func lowercaseMiddle(in frame: NSRect, font: NSFont) -> CGFloat {
+        let line = font.ascender - font.descender + font.leading
+        let baseline = frame.minY + (frame.height - line) / 2 + font.ascender - 1.5
+        return baseline - font.xHeight / 2
+    }
+
     override func layout() {
         super.layout()
         var x: CGFloat = 0
         let height = buttons.map(\.intrinsicContentSize.height).max() ?? 0
-        for button in buttons {
+        for (index, button) in buttons.enumerated() {
             let size = button.intrinsicContentSize
             button.frame = NSRect(x: x, y: 0, width: size.width, height: height)
             x += size.width + Self.spacing
+            if let dot = dots[index] {
+                // Level with the middle of the name's lowercase letters.
+                let middle = Self.lowercaseMiddle(in: button.frame, font: font)
+                let d = NewDot.diameter
+                dot.frame = NSRect(x: button.frame.maxX + Self.dotGap, y: (middle - d / 2).rounded(), width: d, height: d)
+                x += Self.dotGap + d
+            }
         }
         hairline.frame = NSRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)
+        for (index, dot) in dots { dot.isHidden = !buttons.indices.contains(index) }
         if let selected, buttons.indices.contains(selected) {
             let frame = buttons[selected].frame
             underline.isHidden = false

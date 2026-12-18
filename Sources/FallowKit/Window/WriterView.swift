@@ -3,6 +3,8 @@ import AppKit
 /// A window's content: the background, the centered writing column, and the status line.
 final class WriterView: NSView {
     static let minimumMargin: CGFloat = 32
+    /// From the sound button's centre to the new-pack dot's.
+    static let newPackDotOffset: CGFloat = 14
 
     let scrollView = NSScrollView()
     let textView: WriterTextView
@@ -10,6 +12,8 @@ final class WriterView: NSView {
     let statusLabel = NSTextField(labelWithString: "")
     /// Opens the sound panel. It sits in the bottom-right corner and fades with the other chrome.
     let soundButton = NSButton()
+    /// Beside the sound button while a new pack waits in the panel (D66).
+    let newPackDot = NewDot()
     var onMouseMoved: ((CGFloat) -> Void)?
 
     /// Text starts to dissolve this far above the bottom edge and is gone by `clearHeight`,
@@ -55,6 +59,9 @@ final class WriterView: NSView {
         soundButton.toolTip = "Scene and sound"
         soundButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(soundButton)
+        newPackDot.translatesAutoresizingMaskIntoConstraints = false
+        newPackDot.isHidden = true
+        addSubview(newPackDot)
 
         NSLayoutConstraint.activate([
             statusLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -63,6 +70,11 @@ final class WriterView: NSView {
             soundButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             soundButton.widthAnchor.constraint(equalToConstant: 24),
             soundButton.heightAnchor.constraint(equalToConstant: 20),
+            // To the right of the speaker, level with its middle.
+            newPackDot.centerYAnchor.constraint(equalTo: soundButton.centerYAnchor),
+            newPackDot.centerXAnchor.constraint(equalTo: soundButton.centerXAnchor, constant: Self.newPackDotOffset),
+            newPackDot.widthAnchor.constraint(equalToConstant: NewDot.diameter),
+            newPackDot.heightAnchor.constraint(equalToConstant: NewDot.diameter),
         ])
     }
 

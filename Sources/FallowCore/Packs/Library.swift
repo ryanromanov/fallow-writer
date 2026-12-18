@@ -78,13 +78,18 @@ public struct Pack {
     public let scenes: [Scenery]
     public let ambiences: [Ambience]
     public let keystrokeSets: [KeystrokeSet]
+    /// Added in this release: the panel marks it with a dot until its page has been opened, and
+    /// the sound button until the panel has been opened. Cleared when the next pack comes.
+    public let isNew: Bool
 
-    public init(id: String, title: String, scenes: [Scenery] = [], ambiences: [Ambience] = [], keystrokeSets: [KeystrokeSet] = []) {
+    public init(id: String, title: String, scenes: [Scenery] = [], ambiences: [Ambience] = [], keystrokeSets: [KeystrokeSet] = [],
+                isNew: Bool = false) {
         self.id = id
         self.title = title
         self.scenes = scenes
         self.ambiences = ambiences
         self.keystrokeSets = keystrokeSets
+        self.isNew = isNew
     }
 }
 
@@ -136,7 +141,7 @@ public final class Library {
         }
         packs.append(Pack(
             id: pack.id, title: pack.title, scenes: fresh(pack.scenes, \.id),
-            ambiences: fresh(pack.ambiences, \.id), keystrokeSets: fresh(pack.keystrokeSets, \.id)))
+            ambiences: fresh(pack.ambiences, \.id), keystrokeSets: fresh(pack.keystrokeSets, \.id), isNew: pack.isNew))
         changed()
     }
 
@@ -223,6 +228,27 @@ public final class Library {
 
     /// Whether the panel shows a row of pack tabs: only once there's more than Fallow's own.
     package var showsPackTabs: Bool { packs.count > 1 }
+
+    /// Whether a pack's tab carries the new-pack dot: it's new, and its page hasn't been opened.
+    package func marksNew(_ pack: Pack, _ settings: WriterSettings) -> Bool {
+        showsPackTabs && pack.isNew && !settings.openedPacks.contains(pack.id)
+    }
+
+    /// Whether the sound button carries the dot: a new pack the panel hasn't been opened on since.
+    package func hasUnnoticedPack(_ settings: WriterSettings) -> Bool {
+        showsPackTabs && packs.contains { $0.isNew && !settings.noticedPacks.contains($0.id) }
+    }
+
+    /// The panel opened: its new packs have been noticed, so the sound button's dot goes.
+    package func noticeNewPacks(_ settings: WriterSettings) {
+        let new = Set(packs.filter(\.isNew).map(\.id))
+        if !new.isSubset(of: settings.noticedPacks) { settings.noticedPacks.formUnion(new) }
+    }
+
+    /// A pack's page was opened: its tab's dot goes.
+    package func openedPage(of pack: Pack, _ settings: WriterSettings) {
+        if pack.isNew, !settings.openedPacks.contains(pack.id) { settings.openedPacks.insert(pack.id) }
+    }
 
     /// The pack the panel opens on: the chosen scene's, or Fallow's own for Drift.
     package func openingPack(_ settings: WriterSettings) -> Pack {

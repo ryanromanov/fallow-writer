@@ -119,6 +119,18 @@ public final class WriterSettings {
         set { set(newValue, for: "keystrokeChoice") }
     }
 
+    /// New packs (`Pack.isNew`) whose page in the panel has been opened, by id.
+    public var openedPacks: Set<String> {
+        get { Set(defaults.stringArray(forKey: "openedPacks") ?? []) }
+        set { set(newValue.sorted(), for: "openedPacks") }
+    }
+
+    /// New packs that were there when the panel was opened, by id.
+    public var noticedPacks: Set<String> {
+        get { Set(defaults.stringArray(forKey: "noticedPacks") ?? []) }
+        set { set(newValue.sorted(), for: "noticedPacks") }
+    }
+
     private func set(_ value: Any, for key: String) {
         defaults.set(value, forKey: key)
         NotificationCenter.default.post(name: Self.didChange, object: self)
