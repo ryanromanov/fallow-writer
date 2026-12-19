@@ -36,6 +36,8 @@ package final class SceneLayers {
         let dark: Bool
     }
     private var moving: [Moving] = []
+    /// How much of the bottom an on-screen keyboard covers, in points.
+    private var covered: CGFloat = 0
 
     package init() {
         glow.type = .radial
@@ -137,6 +139,7 @@ package final class SceneLayers {
                 loop(holder, "opacity", values: values, times: times, delay: animated ? Self.crossfade : 0)
             }
             if animated, index == 0 { crossfade(holder, "opacity", from: 0, to: 1) }
+            holder.sublayerTransform = lift(for: motion)
             moving.append(Moving(holder: holder, motion: motion, dark: dark))
         }
         CATransaction.commit()
@@ -161,6 +164,27 @@ package final class SceneLayers {
             }
         }
         CATransaction.commit()
+    }
+
+    /// Says how much of the bottom an on-screen keyboard covers, so scenes that rise with it
+    /// (`SceneMotion.keyboardLift`) can move, over `duration` seconds as the keyboard does. Their
+    /// motion moves as it is, without being drawn again.
+    package func keyboardCovers(_ height: CGFloat, duration: CFTimeInterval) {
+        covered = max(0, height)
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(duration)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        if duration <= 0 { CATransaction.setDisableActions(true) }
+        for item in moving { item.holder.sublayerTransform = lift(for: item.motion) }
+        CATransaction.commit()
+    }
+
+    /// The lift, for tests: how far each scene's motion has risen, in points.
+    package var motionLifts: [CGFloat] { moving.map { $0.holder.sublayerTransform.m42 } }
+
+    /// The layers assume y runs upward, so rising is a move toward larger y.
+    private func lift(for motion: SceneMotion) -> CATransform3D {
+        CATransform3DMakeTranslation(0, (covered * motion.keyboardLift).rounded(), 0)
     }
 
     /// Fades a scene's motion away and then removes it.

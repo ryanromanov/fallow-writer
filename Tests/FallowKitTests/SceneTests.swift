@@ -5,6 +5,7 @@ import Testing
 
 /// A motion that makes a plain, named layer.
 struct TestMotion: SceneMotion {
+    var keyboardLift: CGFloat = 0
     var warmUp: CFTimeInterval { 20 }
     func makeLayer(dark: Bool) -> CALayer {
         let layer = CALayer()
@@ -194,6 +195,27 @@ struct TestMotion: SceneMotion {
         #expect(layer.frame == view.bounds)
         view.choice = "paper"
         #expect(view.motionLayers.isEmpty)
+    }
+
+    /// A picture scene rises by its share of what the keyboard covers, and goes back down when
+    /// the keyboard goes; other scenes stay put. A scene chosen while the keyboard is up starts risen.
+    @Test func pictureScenesRiseWithTheKeyboard() {
+        let scene = SceneLayers()
+        let library = Library()
+        let rising = Scenery(id: "rising", title: "Rising", light: BuiltIn.dusk.light, dark: BuiltIn.dusk.dark, motion: TestMotion(keyboardLift: 0.5))
+        library.register(Pack(id: "extra", title: "Extra", scenes: [Self.moving, rising]))
+        scene.library = library
+        scene.root.frame = CGRect(x: 0, y: 0, width: 200, height: 400)
+        scene.paint("rising", dark: false, animated: false)
+        #expect(scene.motionLifts == [0])
+        scene.keyboardCovers(180, duration: 0)
+        #expect(scene.motionLifts == [90])
+        scene.paint("moving", dark: false, animated: false)
+        #expect(scene.motionLifts == [0])
+        scene.paint("rising", dark: false, animated: false)
+        #expect(scene.motionLifts == [90])
+        scene.keyboardCovers(0, duration: 0)
+        #expect(scene.motionLifts == [0])
     }
 
     @Test func motionLeavesWithReduceMotionAndWhileHidden() {

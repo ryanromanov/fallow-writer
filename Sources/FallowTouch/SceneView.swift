@@ -51,6 +51,12 @@ final class SceneView: UIView {
         repaint(animated: true)
     }
 
+    /// Lets scenes whose picture sits low rise above an on-screen keyboard covering `height`
+    /// points of the bottom, over the keyboard's own `duration`.
+    func keyboardCovers(_ height: CGFloat, duration: TimeInterval) {
+        scene.keyboardCovers(height, duration: duration)
+    }
+
     private func repaint(animated: Bool) {
         scene.paint(choice, dark: traitCollection.userInterfaceStyle == .dark, animated: animated)
     }

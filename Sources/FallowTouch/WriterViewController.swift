@@ -176,6 +176,8 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
             self, selector: #selector(saveNow), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(audioInterrupted), name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardWillChange), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         DocumentPlace.findCloudFolder()
         openLastDocument()
     }
@@ -199,6 +201,21 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutColumn()
+    }
+
+    /// Tells the scene how much of the screen the on-screen keyboard will cover, so a picture
+    /// scene can rise with it. A hardware keyboard's slim bar covers too little to count, and a
+    /// floating iPad keyboard covers nothing below it.
+    @objc private func keyboardWillChange(_ notification: Notification) {
+        guard let info = notification.userInfo,
+              let end = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+              let screen = view.window?.screen else { return }
+        let frame = view.convert(end, from: screen.coordinateSpace)
+        // A keyboard floating over an iPad, away from the bottom, covers nothing below it.
+        let docked = frame.maxY >= view.bounds.maxY - 1
+        let covered = docked ? max(0, view.bounds.maxY - frame.minY) : 0
+        let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0.25
+        sceneView.keyboardCovers(covered < 120 ? 0 : covered, duration: duration)
     }
 
     // MARK: Sound

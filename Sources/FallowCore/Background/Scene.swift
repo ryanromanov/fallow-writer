@@ -39,9 +39,14 @@ public protocol SceneMotion {
     /// How long the motion seems to have been running already when it appears, so particles
     /// are spread across the window instead of all starting at once.
     var warmUp: CFTimeInterval { get }
+    /// How far the motion rises while an on-screen keyboard covers the bottom of the screen, as a
+    /// fraction of the height it covers. A scene with its picture low down, under the writing,
+    /// rises so some of it can still be seen above the keys. 0, the default, stays put.
+    var keyboardLift: CGFloat { get }
 }
 
 extension SceneMotion {
     public func layout(_ layer: CALayer, in bounds: CGRect) { layer.frame = bounds }
     public var warmUp: CFTimeInterval { 0 }
+    public var keyboardLift: CGFloat { 0 }
 }
