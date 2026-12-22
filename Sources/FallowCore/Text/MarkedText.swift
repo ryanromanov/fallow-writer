@@ -44,15 +44,11 @@ package enum MarkedText {
         guard text.contains("*") else { return text.isEmpty ? [] : [Run(text)] }
         var runs: [Run] = []
         for block in blocks(of: text) {
-            let parsed = parse(block: block)
-            if write(parsed) == block {
-                runs += parsed
-                continue
-            }
-            // One odd line shouldn't leave the whole paragraph as typed.
-            for line in lines(of: block) {
-                let parsed = parse(block: line)
-                runs += write(parsed) == line ? parsed : [Run(line)]
+            if let same = sameWhenWritten(block) {
+                runs += same
+            } else {
+                // One odd line shouldn't leave the whole paragraph as typed.
+                for line in lines(of: block) { runs += sameWhenWritten(line) ?? [Run(line)] }
             }
         }
         let result = merged(runs)
@@ -60,25 +56,42 @@ package enum MarkedText {
         return write(result) == text ? result : [Run(text)]
     }
 
+    /// The block's runs, if they'd be written back exactly as the block is.
+    private static func sameWhenWritten(_ block: String) -> [Run]? {
+        // A `\*` is an asterisk that isn't a mark, or else just what was typed.
+        for escapes in block.contains("\\*") ? [true, false] : [false] {
+            let runs = parse(block: block, escapes: escapes)
+            if write(runs) == block { return runs }
+        }
+        return nil
+    }
+
     /// Every emphasis Markdown sees, whether or not it would be written back the same way.
     /// Exports, which are never read back, use this.
     static func parse(_ text: String) -> [Run] {
-        merged(blocks(of: text).flatMap(parse(block:)))
+        merged(blocks(of: text).flatMap { sameWhenWritten($0) ?? parse(block: $0, escapes: false) })
     }
 
     /// Every ASCII punctuation mark but `*`, which Markdown would otherwise read as syntax.
     private static let notEmphasis = try! NSRegularExpression(pattern: #"[!-)+-/:-@\[-`{-~]"#)
+    /// The same, but for backslashes before a `*`, which Markdown reads in pairs as backslashes,
+    /// with an odd one out making the `*` an asterisk.
+    private static let notEmphasisOrEscape = try! NSRegularExpression(pattern: #"\\(?!\\*\*)|[!-)+-/:-@\[\]-`{-~]"#)
     /// A `*` between digits, as in `2*3*4`, is multiplication.
     private static let multiplication = try! NSRegularExpression(pattern: #"(?<=\d)\*(?=\d)"#)
+    /// Any other `*`, with the backslashes before it.
+    private static let asterisk = try! NSRegularExpression(pattern: #"(\\*)(?:(?<!\d)\*|\*(?!\d))"#)
 
     /// Foundation's Markdown parser knows how marks pair up even when they touch. Everything
     /// else it would read (links, code, headings, lists, escapes) is escaped first, so it comes
     /// out as typed.
-    private static func parse(block: String) -> [Run] {
+    private static func parse(block: String, escapes: Bool) -> [Run] {
         guard block.contains("*") else { return block.isEmpty ? [] : [Run(block)] }
         let prefix = String(block.prefix(prefixLength(block)))
         let rest = String(block.dropFirst(prefix.count))
-        var escaped = notEmphasis.stringByReplacingMatches(in: rest, range: whole(rest), withTemplate: #"\\$0"#)
+        var escaped = (escapes ? notEmphasisOrEscape : notEmphasis).stringByReplacingMatches(in: rest, range: whole(rest), withTemplate: #"\\$0"#)
+        // Read as typed, a `\*` is both of its characters, and still not a mark.
+        if !escapes { escaped = escaped.replacingOccurrences(of: #"\\*"#, with: #"\\\*"#) }
         escaped = multiplication.stringByReplacingMatches(in: escaped, range: whole(escaped), withTemplate: #"\\*"#)
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
@@ -125,7 +138,32 @@ package enum MarkedText {
         return output
     }
 
+    /// An asterisk that's only an asterisk can pair up with a mark near it when it's read again.
+    /// Where that would change what's emphasized, the block's asterisks are written as `\*`.
     private static func write(block: [Run], prefix: Int) -> String {
+        let written = compose(block: block, prefix: prefix, escaping: false)
+        guard String(block.map(\.text).joined().dropFirst(prefix)).contains(where: { $0 == "*" || $0 == "\\" }) else { return written }
+        func readsBack(_ text: String) -> Bool {
+            letters(parse(block: text, escapes: true)).elementsEqual(letters(block, skipping: prefix), by: ==)
+        }
+        if readsBack(written) { return written }
+        let escaped = compose(block: block, prefix: prefix, escaping: true)
+        return readsBack(escaped) ? escaped : written
+    }
+
+    /// Each character and its style, but for space, whose style doesn't show, and the style of a
+    /// line's marker, which isn't kept.
+    private static func letters(_ runs: [Run], skipping prefix: Int = 0) -> [(Character, EmphasisStyle)] {
+        var index = 0
+        return runs.flatMap { run in
+            run.text.compactMap { character in
+                index += 1
+                return character.isWhitespace ? nil : (character, index <= prefix ? [] : run.style)
+            }
+        }
+    }
+
+    private static func compose(block: [Run], prefix: Int, escaping: Bool) -> String {
         var pieces = pieces(of: block, prefix: prefix)
         // Marks can't touch blank space on their inside, so space belongs to the emphasis only
         // when the words on both sides do.
@@ -142,11 +180,17 @@ package enum MarkedText {
         }
 
         var output = "", open: [EmphasisStyle] = []
+        func add(_ mark: String) {
+            // A backslash right before a mark would undo it, unless it's doubled.
+            if escaping { output += String(output.reversed().prefix { $0 == "\\" }) }
+            output += mark
+        }
         func close(_ style: EmphasisStyle) {
             guard let depth = open.firstIndex(of: style) else { return }
             // A mark can't close after a space.
             let space = String(output.reversed().prefix(while: \.isWhitespace).reversed())
             output.removeLast(space.count)
+            if escaping, open.count > depth { add("") }
             while open.count > depth { output += open.removeLast().mark }
             output += space
         }
@@ -161,11 +205,13 @@ package enum MarkedText {
             let opening = [EmphasisStyle.bold, .italic]
                 .filter { run.style.contains($0) && !open.contains($0) }
                 .sorted { length(of: $0, from: index) > length(of: $1, from: index) }
-            for style in opening {
-                output += style.mark
-                open.append(style)
-            }
-            output += run.text
+            if !opening.isEmpty { add(opening.map(\.mark).joined()) }
+            open += opening
+            // The line's own marker, always first, stays as it is.
+            let marker = index == 0 ? String(run.text.prefix(prefix)) : ""
+            let words = String(run.text.dropFirst(marker.count))
+            output += marker + (escaping ? asterisk.stringByReplacingMatches(
+                in: words, range: whole(words), withTemplate: #"$1$1\\*"#) : words)
         }
         for style in open.reversed() { close(style) }
         return output

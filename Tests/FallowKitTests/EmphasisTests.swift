@@ -64,6 +64,15 @@ import Testing
         #expect(page.view.markedText == "a **quiet** *place*, ***truly***")
     }
 
+    /// Through the text view itself, which must not tidy anything up on the way.
+    @Test func thePageKeepsEveryFileAsItWas() {
+        let page = Page()
+        for text in MarkedTextTests.samples {
+            page.view.show(marked: text)
+            #expect(page.view.markedText == text, "\(text.debugDescription)")
+        }
+    }
+
     @Test func boldStylesTheSelectionAndUndoes() {
         let page = Page("a quiet place")
         page.select("quiet")

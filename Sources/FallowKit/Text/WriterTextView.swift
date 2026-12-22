@@ -97,6 +97,8 @@ final class WriterTextView: NSTextView {
         textView.isRichText = true
         textView.usesFontPanel = false
         textView.usesRuler = false
+        // Its rewrites would otherwise bring styling of their own, which the file wouldn't keep.
+        if #available(macOS 15, *) { textView.allowedWritingToolsResultOptions = .plainText }
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false

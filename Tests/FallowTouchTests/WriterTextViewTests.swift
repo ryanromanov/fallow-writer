@@ -128,6 +128,30 @@ import Testing
         _ = window
     }
 
+    /// Through UIKit's own paste, with what a copy or a drag carries: rich text and marks. (Tests
+    /// aren't allowed to read the real pasteboard.)
+    @Test func copyAndPasteKeepTheStyling() async throws {
+        let (view, window) = textView("a **quiet** place ", selecting: NSRange(location: 2, length: 5))
+        view.becomeFirstResponder()
+        let copied = view.itemProvider(for: view.selectedRange)
+        view.selectedRange = NSRange(location: 14, length: 0)
+        view.paste(itemProviders: [copied])
+        for _ in 0..<100 where view.text.count < 19 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(view.markedText == "a **quiet** place **quiet**")
+        _ = window
+    }
+
+    /// Through the text view itself, which must not tidy anything up on the way.
+    @Test func thePageKeepsEveryFileAsItWas() {
+        let (view, window) = textView("", selecting: NSRange(location: 0, length: 0))
+        for text in ["a\r\n*b*\r\n\r\n**c**\r\n", "x\u{2028}*y*\u{2029}**z**", "\u{A0}*x*\u{A0}", "*\u{0}*", "  *indented*  \n\n\n",
+                     "**é** 🌧️ *日本語* 👨‍👩‍👧", "`*code*` and ``**x**``", "[*link*](http://a.b/*c*)", "tab\t*x*\t", "\n", "\\*x\\* **y**"] {
+            view.show(marked: text)
+            #expect(view.markedText == text, "\(text.debugDescription)")
+        }
+        _ = window
+    }
+
     @Test func pastedMarksBecomeStyling() throws {
         let (view, window) = textView("so ", selecting: NSRange(location: 3, length: 0))
         let end = try #require(view.selectedTextRange)

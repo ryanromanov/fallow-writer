@@ -4,13 +4,16 @@ import UniformTypeIdentifiers
 
 /// The writing surface. Bold and italic (⌘B and ⌘I, and the edit menu's Format items) are real
 /// styling on the page and Markdown's marks in the file, as on the Mac; the other text styles are off.
-final class WriterTextView: UITextView, UITextPasteDelegate {
+final class WriterTextView: UITextView, UITextPasteDelegate, UITextDragDelegate {
     /// How plain, bold and italic text look, from the settings.
     private(set) lazy var styles = WriterSettings.shared.pageStyles
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
         pasteDelegate = self
+        textDragDelegate = self
+        // Its rewrites would otherwise bring styling of their own, which the file wouldn't keep.
+        if #available(iOS 18, *) { allowedWritingToolsResultOptions = .plainText }
     }
 
     @available(*, unavailable)
@@ -193,6 +196,39 @@ final class WriterTextView: UITextView, UITextPasteDelegate {
             item[UTType.rtf.identifier] = data
         }
         return item
+    }
+
+    /// Text dragged out carries what a copy would.
+    func textDraggableView(_ view: UIView & UITextDraggable, itemsForDrag request: UITextDragRequest) -> [UIDragItem] {
+        let range = NSRange(location: offset(from: beginningOfDocument, to: request.dragRange.start),
+                            length: offset(from: request.dragRange.start, to: request.dragRange.end))
+        return [UIDragItem(itemProvider: itemProvider(for: range))]
+    }
+
+    func itemProvider(for range: NSRange) -> NSItemProvider {
+        let provider = NSItemProvider()
+        let item = pasteboardItem(for: range)
+        // The richest first, which is how a provider ranks them.
+        for type in [UTType.rtf, .utf8PlainText] {
+            guard let data = item[type.identifier] as? Data ?? (item[type.identifier] as? String).map({ Data($0.utf8) }) else { continue }
+            provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { done in
+                done(data, nil)
+                return nil
+            }
+        }
+        return provider
+    }
+
+    /// Takes the plain text, where the marks are, over any rich text beside it.
+    func textPasteConfigurationSupporting(_ supporting: UITextPasteConfigurationSupporting, transform item: UITextPasteItem) {
+        let plain = UTType.utf8PlainText.identifier
+        guard item.itemProvider.hasItemConformingToTypeIdentifier(plain) else { return item.setDefaultResult() }
+        item.itemProvider.loadDataRepresentation(forTypeIdentifier: plain) { data, _ in
+            let text = data.flatMap { String(data: $0, encoding: .utf8) }
+            DispatchQueue.main.async {
+                if let text { item.setResult(string: text) } else { item.setDefaultResult() }
+            }
+        }
     }
 
     /// Pasted and dropped marks become emphasis, as they would when the file is next opened. Any
