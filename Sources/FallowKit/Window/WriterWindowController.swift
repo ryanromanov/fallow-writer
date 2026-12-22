@@ -65,13 +65,14 @@ final class WriterWindowController: NSWindowController, NSWindowDelegate, NSText
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    var currentText: String { writerView.textView.string }
+    /// The text as it's saved, with bold and italics as marks.
+    var currentText: String { writerView.textView.markedText }
 
     /// Replaces the text, as when the document is opened or reverted.
     func show(_ text: String) {
         let textView = writerView.textView
-        textView.string = text
         textView.apply(settings)
+        textView.show(marked: text)
         textView.setSelectedRange(NSRange(location: 0, length: 0))
         writerView.layoutSubtreeIfNeeded()
         updateStatus()
@@ -89,7 +90,7 @@ final class WriterWindowController: NSWindowController, NSWindowDelegate, NSText
 
     private func updateStatus() {
         let name = (document as? NSDocument)?.displayName ?? "Untitled"
-        writerView.statusLabel.stringValue = WordCounter.status(name: name, words: WordCounter.words(in: currentText))
+        writerView.statusLabel.stringValue = WordCounter.status(name: name, words: WordCounter.words(in: writerView.textView.string))
     }
 
     /// Shows a choice made from the keyboard in the status line for a moment, without bringing

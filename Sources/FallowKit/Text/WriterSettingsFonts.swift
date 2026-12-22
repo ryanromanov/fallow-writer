@@ -18,6 +18,13 @@ extension WriterSettings {
         return NSFont(descriptor: descriptor, size: fontSize) ?? base
     }
 
+    /// How text looks on the page: the writing font, with its bold and italic faces.
+    var pageStyles: PageStyles {
+        PageStyles(font: { [font] in
+            $0.isEmpty ? font : .fallow(size: fontSize, bold: $0.contains(.bold), italic: $0.contains(.italic), design: fontStyle)
+        }, paragraphStyle: paragraphStyle, color: Palette.text)
+    }
+
     /// Type for Fallow's own chrome (the status line, the sound panel) in the writing font's
     /// family, so the page reads as one piece. Monospaced is a weight lighter, because SF Mono
     /// looks heavy at small sizes.

@@ -29,6 +29,8 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     private(set) var letters: LetterAnimator!
     /// The letter being typed, between the text view asking to change and changing.
     private var typedLetter: NSRange?
+    /// Set when a `*` was just typed, which may complete a pair of marks.
+    private var typedStar = false
     /// The open document, or nil for a blank page that hasn't been typed on yet.
     private var file: TextFile?
     /// A file outside Fallow's folder, which needs access asked for while it's open.
@@ -270,6 +272,8 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         // Animate one typed letter at a time, and never input-method text (marked text).
         // Anything else, such as a delete, paste or autocorrection, settles every letter first.
         typedLetter = nil
+        self.textView.prepareToInsert()
+        typedStar = text == "*" && textView.markedTextRange == nil
         if kind == .letter, textView.markedTextRange == nil, settings.animatesTyping, !UIAccessibility.isReduceMotionEnabled {
             typedLetter = NSRange(location: range.location, length: (text as NSString).length)
         } else if kind != .space, kind != .newline {
@@ -279,6 +283,14 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     }
 
     public func textViewDidChange(_ textView: UITextView) {
+        if typedStar {
+            typedStar = false
+            let length = textView.textStorage.length
+            letters.finishAll()
+            self.textView.styleTypedMarks()
+            // Styling it was an edit of its own, which came through here.
+            if textView.textStorage.length != length { return }
+        }
         fader.typed()
         // Writing takes the hint away, or keeps it from appearing this time.
         dismissHint()
@@ -291,7 +303,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         updateStatus()
         if settings.typewriterScrolling { centerInsertionPoint(animated: true) }
         if let file {
-            file.edit(textView.text)
+            file.edit(self.textView.markedText)
         } else if !textView.text.isEmpty {
             createFile()
         }
@@ -427,7 +439,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     /// Saves the blank page as a new file in Fallow's folder, once there's something on it.
     private func createFile() {
         let file = TextFile(fileURL: DocumentPlace.newFileURL())
-        file.edit(textView.text)
+        file.edit(textView.markedText)
         self.file = file
         follow(file)
         file.save(to: file.fileURL, for: .forCreating) { [weak self] success in
@@ -460,7 +472,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         self.file = nil
         file.onReload = nil
         file.onEditableChange = nil
-        file.edit(textView.text)
+        file.edit(textView.markedText)
         let scoped = scopedURL
         scopedURL = nil
         file.close { _ in scoped?.stopAccessingSecurityScopedResource() }
@@ -487,7 +499,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     /// Puts a document's text on the page, with the insertion point at the end.
     private func show(_ text: String) {
         letters.finishAll()
-        textView.text = text
+        textView.show(marked: text)
         applySettings()
         textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
         updateStatus()
@@ -499,13 +511,13 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
     private var documentName: String { file?.name ?? "Untitled" }
 
     private func typeset() -> NSAttributedString {
-        Typesetter(settings: settings).typeset(textView.text, markdown: file?.isMarkdown ?? false)
+        Typesetter(settings: settings).typeset(textView.markedText, markdown: file?.isMarkdown ?? false)
     }
 
     /// Shares the document's own file, saved first. A blank page is shared as its text.
     private func shareDocument() {
-        guard let file else { return share([textView.text ?? ""]) }
-        file.edit(textView.text)
+        guard let file else { return share([textView.markedText]) }
+        file.edit(textView.markedText)
         file.save(to: file.fileURL, for: .forOverwriting) { [weak self] _ in
             self?.share([file.fileURL])
         }
@@ -596,15 +608,7 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
 
     private func applySettings() {
         letters.finishAll()
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: settings.font,
-            .paragraphStyle: settings.paragraphStyle,
-            .foregroundColor: Palette.text,
-        ]
-        let selection = textView.selectedRange
-        textView.textStorage.setAttributes(attributes, range: NSRange(location: 0, length: textView.textStorage.length))
-        textView.typingAttributes = attributes
-        textView.selectedRange = selection
+        textView.apply(settings)
         statusLabel.font = settings.chromeFont(size: 12)
         // As on the Mac: the scene changes first when going to a night-only one, the appearance
         // first when leaving one, so the old scene never repaints in the other appearance.

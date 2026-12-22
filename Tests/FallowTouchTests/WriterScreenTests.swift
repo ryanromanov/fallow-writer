@@ -96,6 +96,28 @@ import Testing
         _ = window
     }
 
+    /// Marks typed by hand become styling as the last one is typed, and Undo brings them back.
+    @Test func typedMarksBecomeStyling() async throws {
+        // Otherwise the screen reopens the last document another test saved, partway through this.
+        DocumentPlace.remember(nil)
+        let (controller, window) = screen()
+        let textView = controller.textView
+        textView.becomeFirstResponder()
+        for letter in "a **quiet** *place*" {
+            let text = String(letter)
+            if controller.textView(textView, shouldChangeTextIn: textView.selectedRange, replacementText: text) {
+                textView.insertText(text)
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(textView.text == "a quiet place")
+        #expect(textView.markedText == "a **quiet** *place*")
+        #expect(controller.statusLabel.text?.hasSuffix("3 words") == true)
+        textView.undoManager?.undo()
+        #expect(textView.text == "a quiet *place*" || textView.text == "a quiet *place", "\(textView.text ?? "")")
+        _ = window
+    }
+
     /// Links given to the screen show under the panel's choices.
     @Test func panelShowsLinksUnderTheChoices() {
         let model = AtmosphereModel(settings: freshSettings(), library: .shared)

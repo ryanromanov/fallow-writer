@@ -23,14 +23,14 @@ final class LetterAnimator {
         let rect: CGRect
     }
 
-    private unowned let textView: UITextView
+    private unowned let textView: WriterTextView
     /// Holds the letter copies above the text, in the text view's content coordinates.
     private let overlay = UIView()
     private var running: [Running] = []
 
     var runningCount: Int { running.count }
 
-    init(textView: UITextView) {
+    init(textView: WriterTextView) {
         self.textView = textView
         overlay.isUserInteractionEnabled = false
         textView.addSubview(overlay)
@@ -47,7 +47,10 @@ final class LetterAnimator {
         }
     }
 
-    @objc private func undoManagerChanged(_ notification: Notification) { finishAll() }
+    @objc private func undoManagerChanged(_ notification: Notification) {
+        finishAll()
+        if [.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange].contains(notification.name) { textView.restyle() }
+    }
 
     /// Animates the character just typed at `range`, if it's a visible character.
     func animate(_ range: NSRange) {

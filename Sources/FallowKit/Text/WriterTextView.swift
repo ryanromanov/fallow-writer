@@ -1,7 +1,7 @@
 import AppKit
 
-/// The writing surface: plain text on TextKit 2 (which the later glyph animation needs),
-/// drawn straight onto the background.
+/// The writing surface: text on TextKit 2, drawn straight onto the background. Its only styling is
+/// bold and italic (see EmphasisCommands.swift).
 final class WriterTextView: NSTextView {
     /// Called for each key that should make a sound, before the text changes.
     var onKeystroke: ((KeyClass, _ isRepeat: Bool) -> Void)?
@@ -13,6 +13,8 @@ final class WriterTextView: NSTextView {
     /// Reduce Motion always turns the animation off. Tests replace this, since CI machines may
     /// have Reduce Motion on.
     var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// How plain, bold and italic text look, from the settings.
+    private(set) lazy var styles = WriterSettings.shared.pageStyles
     /// True while a typed character is being inserted, so `didChangeText` can tell typing
     /// from every other kind of edit.
     private var insertingTyped = false
@@ -30,10 +32,12 @@ final class WriterTextView: NSTextView {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let composing = hasMarkedText()
         let start = selectedRange().location
-        insertingTyped = true
-        super.insertText(string, replacementRange: replacementRange)
-        insertingTyped = false
+        // Without any styling it came with, such as from the character viewer.
         let text = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+        insertingTyped = true
+        super.insertText(text, replacementRange: replacementRange)
+        insertingTyped = false
+        if text == "*", !composing { return styleTypedMarks() }
         // Animate one character at a time, and never input-method text (marked text).
         guard !composing, animatesTyping(), (text as NSString).length == 1, !reducesMotion() else { return }
         let range = NSRange(location: selectedRange().location - 1, length: 1)
@@ -51,16 +55,26 @@ final class WriterTextView: NSTextView {
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
     }
 
-    /// New text must never pick up the transparent color of a letter that's mid-animation.
+    /// New text takes only the emphasis of the text beside it: never the transparent color of a
+    /// letter that's mid-animation, nor the font the system chose for a character like an emoji.
     override var typingAttributes: [NSAttributedString.Key: Any] {
-        get {
-            var attributes = super.typingAttributes
-            if let color = attributes[.foregroundColor] as? NSColor, color.alphaComponent == 0 {
-                attributes[.foregroundColor] = Palette.text
-            }
-            return attributes
-        }
+        get { styles[EmphasisStyle(rawValue: super.typingAttributes[.fallowEmphasis] as? Int ?? 0)] }
         set { super.typingAttributes = newValue }
+    }
+
+    /// The Font panel, and the font commands in the Services and context menus, have no say here.
+    override func changeFont(_ sender: Any?) {}
+    override func changeAttributes(_ sender: Any?) {}
+    override func underline(_ sender: Any?) {}
+    override func pasteFont(_ sender: Any?) {}
+    override func pasteRuler(_ sender: Any?) {}
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        for (action, emphasis) in [(#selector(toggleBold), Emphasis.bold), (#selector(toggleItalic), .italic)] where item.action == action {
+            (item as? NSMenuItem)?.state = isOn(emphasis) ? .on : .off
+            return isEditable
+        }
+        return super.validateUserInterfaceItem(item)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -79,7 +93,10 @@ final class WriterTextView: NSTextView {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
 
-        textView.isRichText = false
+        // Rich, so undo keeps bold and italics; nothing else rich gets in.
+        textView.isRichText = true
+        textView.usesFontPanel = false
+        textView.usesRuler = false
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
@@ -91,23 +108,22 @@ final class WriterTextView: NSTextView {
         return textView
     }
 
-    /// Applies font, spacing and color to all the text and to what's typed next. Fallow's
-    /// documents are plain text, so every character shares the same attributes.
+    /// Applies font, spacing and color to all the text and to what's typed next, keeping bold
+    /// and italics.
     func apply(_ settings: WriterSettings) {
         letters?.finishAll()
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: settings.font,
-            .paragraphStyle: settings.paragraphStyle,
-            .foregroundColor: Palette.text,
-        ]
-        font = settings.font
+        styles = settings.pageStyles
+        let typing = typingStyle
         defaultParagraphStyle = settings.paragraphStyle
-        typingAttributes = attributes
-        if let storage = textStorage, storage.length > 0 {
-            storage.beginEditing()
-            storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
-            storage.endEditing()
-        }
+        restyle()
+        typingStyle = typing
+    }
+
+    /// Puts all the text back in the page's styles. An undone edit can bring back text in the
+    /// font and size from before a settings change.
+    func restyle() {
+        guard let storage = textStorage else { return }
+        styles.restyle(storage, in: NSRange(location: 0, length: storage.length))
     }
 
     /// Where the insertion point is, in this view's coordinates, or nil before layout.

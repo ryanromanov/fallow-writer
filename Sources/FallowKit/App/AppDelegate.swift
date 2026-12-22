@@ -242,7 +242,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             font.addItem(entry)
         }
         font.addItem(.separator())
-        // Handled by the text view, which writes them as Markdown's marks.
+        // Handled by the text view, which also checks them when they're on.
         font.addItem(item("Bold", #selector(WriterTextView.toggleBold), "b"))
         font.addItem(item("Italic", #selector(WriterTextView.toggleItalic), "i"))
         menu.addItem(submenu(font))

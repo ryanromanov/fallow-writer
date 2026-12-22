@@ -1,9 +1,21 @@
 #if os(iOS)
 import UIKit
+import UniformTypeIdentifiers
 
-/// The writing surface. Bold and italic (⌘B and ⌘I, and the edit menu's Format items) write
-/// Markdown's marks, as on the Mac, since Fallow's text is plain; the other text styles are off.
-final class WriterTextView: UITextView {
+/// The writing surface. Bold and italic (⌘B and ⌘I, and the edit menu's Format items) are real
+/// styling on the page and Markdown's marks in the file, as on the Mac; the other text styles are off.
+final class WriterTextView: UITextView, UITextPasteDelegate {
+    /// How plain, bold and italic text look, from the settings.
+    private(set) lazy var styles = WriterSettings.shared.pageStyles
+
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        pasteDelegate = self
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
     override func toggleBoldface(_ sender: Any?) { toggle(.bold) }
     override func toggleItalics(_ sender: Any?) { toggle(.italic) }
 
@@ -26,17 +38,176 @@ final class WriterTextView: UITextView {
         }
     }
 
-    /// Adds or removes the marks as one edit, so it's one step to undo.
+    // MARK: The page and the file
+
+    /// The text as it's saved, with bold and italics as marks.
+    var markedText: String { textStorage.markedText }
+
+    /// Replaces the whole page with text from a file.
+    func show(marked text: String) {
+        attributedText = styles.text(marked: text)
+        restyle()
+        typingStyle = []
+    }
+
+    /// Applies the settings to all the text and to what's typed next, keeping bold and italics.
+    func apply(_ settings: WriterSettings) {
+        styles = settings.pageStyles
+        let typing = typingStyle, selection = selectedRange
+        restyle()
+        selectedRange = selection
+        typingStyle = typing
+    }
+
+    /// Puts all the text back in the page's styles. An undone edit can bring back text in the
+    /// font and size from before a settings change.
+    func restyle() {
+        styles.restyle(textStorage, in: NSRange(location: 0, length: textStorage.length))
+    }
+
+    /// The emphasis chosen for what's typed next, and where. It lasts until the insertion point
+    /// moves or the text changes.
+    private var chosen: (style: EmphasisStyle, selection: NSRange, length: Int)?
+
+    /// The emphasis of what's typed next: what was chosen for it, or else that of the text it
+    /// joins. UITextView's own typing attributes lose track of it after each letter.
+    var typingStyle: EmphasisStyle {
+        get {
+            let selection = selectedRange, length = textStorage.length
+            if let chosen, chosen.selection == selection, chosen.length == length { return chosen.style }
+            guard length > 0 else { return [] }
+            let text = textStorage.string as NSString
+            let start = min(selection.location, length)
+            func startsLine(_ index: Int) -> Bool {
+                index == 0 || UnicodeScalar(text.character(at: index - 1)).map(CharacterSet.newlines.contains) ?? false
+            }
+            // Replacing a selection, or at the start of a line, it joins what follows.
+            let joinsNext = start < length && (selection.length > 0 || startsLine(start) && !startsLine(start + 1))
+            return textStorage.emphasis(at: joinsNext ? start : max(0, start - 1))
+        }
+        set {
+            chosen = (newValue, selectedRange, textStorage.length)
+            super.typingAttributes = styles[newValue]
+        }
+    }
+
+    /// New text takes only the emphasis, not the font the system chose for a character like an emoji.
+    override var typingAttributes: [NSAttributedString.Key: Any] {
+        get { styles[typingStyle] }
+        set { super.typingAttributes = newValue }
+    }
+
+    /// UITextView inserts with attributes it keeps to itself and resets after every letter, so
+    /// they're set again before each edit.
+    func prepareToInsert() {
+        guard markedTextRange == nil else { return }
+        super.typingAttributes = styles[typingStyle]
+    }
+
+    override func insertText(_ text: String) {
+        prepareToInsert()
+        super.insertText(text)
+    }
+
+    // MARK: Bold and italic
+
+    /// Whether the selection, or what's typed next, already has this emphasis.
+    func isOn(_ emphasis: Emphasis) -> Bool {
+        guard selectedRange.length > 0 else { return typingStyle.contains(emphasis.style) }
+        return textStorage.isEmphasized(emphasis.style, in: selectedRange)
+    }
+
     private func toggle(_ emphasis: Emphasis) {
-        let edit = emphasis.toggle(in: text as NSString, selection: selectedRange)
-        guard let start = position(from: beginningOfDocument, offset: edit.range.location),
-              let end = position(from: start, offset: edit.range.length),
-              let range = textRange(from: start, to: end),
-              delegate?.textView?(self, shouldChangeTextIn: edit.range, replacementText: edit.text) ?? true
-        else { return }
-        replace(range, withText: edit.text)
-        selectedRange = edit.selection
+        guard isEditable, markedTextRange == nil else { return }
+        let range = selectedRange, on = !isOn(emphasis)
+        // With nothing selected, it changes what's typed next.
+        guard range.length > 0 else {
+            typingStyle = on ? typingStyle.union(emphasis.style) : typingStyle.subtracting(emphasis.style)
+            return
+        }
+        let text = NSMutableAttributedString(attributedString: textStorage.attributedSubstring(from: range))
+        styles.set(emphasis.style, on: on, in: text, range: NSRange(location: 0, length: text.length))
+        guard replace(range, with: text, selecting: range) else { return }
         undoManager?.setActionName(emphasis.title)
+    }
+
+    /// Turns marks into emphasis as the last `*` of a pair is typed. Undo brings the marks back.
+    func styleTypedMarks() {
+        guard selectedRange.length == 0, markedTextRange == nil,
+              let typed = MarkedText.typedMarks(in: textStorage.string as NSString, endingAt: selectedRange.location)
+        else { return }
+        // What follows is as it was before the marks.
+        let after = textStorage.emphasis(at: typed.opening.location)
+        let words = NSMutableAttributedString(attributedString: textStorage.attributedSubstring(from: typed.words))
+        styles.set(typed.style, on: true, in: words, range: NSRange(location: 0, length: words.length))
+        swap(NSUnionRange(typed.opening, typed.closing), for: words,
+             selecting: NSRange(location: typed.opening.location + words.length, length: 0))
+        typingStyle = after
+    }
+
+    /// One edit, if the delegate allows it, and one step to undo.
+    @discardableResult
+    private func replace(_ range: NSRange, with text: NSAttributedString, selecting selection: NSRange) -> Bool {
+        guard delegate?.textView?(self, shouldChangeTextIn: range, replacementText: text.string) ?? true else { return false }
+        swap(range, for: text, selecting: selection)
+        return true
+    }
+
+    /// UITextView's own editing calls take only plain text, so styled edits keep their own undo.
+    private func swap(_ range: NSRange, for text: NSAttributedString, selecting selection: NSRange) {
+        let old = textStorage.attributedSubstring(from: range), oldSelection = selectedRange
+        undoManager?.registerUndo(withTarget: self) { view in
+            view.swap(NSRange(location: range.location, length: text.length), for: old, selecting: oldSelection)
+        }
+        inputDelegate?.textWillChange(self)
+        textStorage.replaceCharacters(in: range, with: text)
+        inputDelegate?.textDidChange(self)
+        selectedRange = selection
+        delegate?.textViewDidChange?(self)
+    }
+
+    // MARK: Copy and paste
+
+    override func copy(_ sender: Any?) {
+        guard selectedRange.length > 0 else { return super.copy(sender) }
+        var hasEmphasis = false
+        textStorage.enumerateEmphasis(in: selectedRange) { style, _ in if !style.isEmpty { hasEmphasis = true } }
+        guard hasEmphasis else { return super.copy(sender) }
+        UIPasteboard.general.setItems([pasteboardItem(for: selectedRange)])
+    }
+
+    override func cut(_ sender: Any?) {
+        let range = selectedRange
+        guard range.length > 0, isEditable else { return super.cut(sender) }
+        copy(sender)
+        replace(range, with: NSAttributedString(), selecting: NSRange(location: range.location, length: 0))
+    }
+
+    /// Real bold and italics for apps that take rich text, and marks for the rest.
+    func pasteboardItem(for range: NSRange) -> [String: Any] {
+        let marked = textStorage.markedText(in: range)
+        var item: [String: Any] = [UTType.utf8PlainText.identifier: marked]
+        let rich = Typesetter(settings: .shared).typeset(marked, markdown: false)
+        if let data = try? rich.data(from: NSRange(location: 0, length: rich.length),
+                                     documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
+            item[UTType.rtf.identifier] = data
+        }
+        return item
+    }
+
+    /// Pasted and dropped marks become emphasis, as they would when the file is next opened. Any
+    /// styling from other apps stays out.
+    func textPasteConfigurationSupporting(_ supporting: UITextPasteConfigurationSupporting,
+                                          performPasteOf text: NSAttributedString, to textRange: UITextRange) -> UITextRange {
+        let range = NSRange(location: offset(from: beginningOfDocument, to: textRange.start),
+                            length: offset(from: textRange.start, to: textRange.end))
+        let pasted = styles.text(marked: text.string, adding: typingStyle)
+        guard replace(range, with: pasted, selecting: NSRange(location: range.location + pasted.length, length: 0)),
+              let start = position(from: beginningOfDocument, offset: range.location),
+              let end = position(from: start, offset: pasted.length),
+              let result = self.textRange(from: start, to: end)
+        else { return textRange }
+        return result
     }
 }
 #endif

@@ -19,6 +19,13 @@ extension WriterSettings {
         return UIFont(descriptor: descriptor, size: fontSize)
     }
 
+    /// How text looks on the page: the writing font, with its bold and italic faces.
+    var pageStyles: PageStyles {
+        PageStyles(font: { [font] in
+            $0.isEmpty ? font : .fallow(size: fontSize, bold: $0.contains(.bold), italic: $0.contains(.italic), design: fontStyle)
+        }, paragraphStyle: paragraphStyle, color: Palette.text)
+    }
+
     /// Type for Fallow's own chrome in the writing font's family. Monospaced is a weight
     /// lighter, because SF Mono looks heavy at small sizes.
     func chromeFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {

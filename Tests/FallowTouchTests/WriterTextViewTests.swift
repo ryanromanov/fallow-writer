@@ -3,30 +3,141 @@ import UIKit
 import Testing
 @testable import FallowTouch
 
-/// Bold and italic write Markdown's marks, as on the Mac, and underline is off.
+/// Bold and italic are styling on the page and marks in the file, as on the Mac, and underline is off.
 @Suite @MainActor struct WriterTextViewTests {
     func textView(_ text: String, selecting range: NSRange) -> (WriterTextView, UIWindow) {
         let view = WriterTextView()
         let window = onScreen(view)
-        view.text = text
+        view.show(marked: text)
         view.selectedRange = range
         return (view, window)
     }
 
-    @Test func boldWrapsTheSelectionAndUnwrapsIt() {
-        let (view, window) = textView("a quiet place", selecting: NSRange(location: 2, length: 5))
-        view.toggleBoldface(nil)
-        #expect(view.text == "a **quiet** place")
-        #expect(view.selectedRange == NSRange(location: 4, length: 5))
-        view.toggleBoldface(nil)
-        #expect(view.text == "a quiet place")
+    func traits(_ view: WriterTextView, _ words: String) -> UIFontDescriptor.SymbolicTraits {
+        let index = (view.text as NSString).range(of: words).location
+        let font = view.textStorage.attribute(.font, at: index, effectiveRange: nil) as? UIFont
+        return (font?.fontDescriptor.symbolicTraits ?? []).intersection([.traitBold, .traitItalic])
+    }
+
+    @Test func aFileOpensStyledAndSavesTheSame() {
+        let (view, window) = textView("a **quiet** *place*, ***truly***", selecting: NSRange(location: 0, length: 0))
+        #expect(view.text == "a quiet place, truly")
+        #expect(traits(view, "a ") == [])
+        #expect(traits(view, "quiet") == .traitBold)
+        #expect(traits(view, "place") == .traitItalic)
+        #expect(traits(view, "truly") == [.traitBold, .traitItalic])
+        #expect(view.markedText == "a **quiet** *place*, ***truly***")
+        #expect(view.textLayoutManager != nil)
         _ = window
     }
 
-    @Test func italicWrapsTheSelection() {
-        let (view, window) = textView("a quiet place", selecting: NSRange(location: 8, length: 5))
+    @Test func boldStylesTheSelectionAndUndoes() {
+        let (view, window) = textView("a quiet place", selecting: NSRange(location: 2, length: 5))
+        view.toggleBoldface(nil)
+        #expect(view.text == "a quiet place")
+        #expect(view.markedText == "a **quiet** place")
+        #expect(view.selectedRange == NSRange(location: 2, length: 5))
+        view.undoManager?.undo()
+        #expect(view.markedText == "a quiet place")
+        view.undoManager?.redo()
+        #expect(view.markedText == "a **quiet** place")
+        view.toggleBoldface(nil)
+        #expect(view.markedText == "a quiet place")
+        _ = window
+    }
+
+    @Test func boldWithNothingSelectedIsForWhatsTypedNext() {
+        let (view, window) = textView("", selecting: NSRange(location: 0, length: 0))
+        view.insertText("a ")
+        view.toggleBoldface(nil)
+        for letter in "quiet" { view.insertText(String(letter)) }
+        view.toggleBoldface(nil)
+        view.insertText(" place")
+        #expect(view.markedText == "a **quiet** place")
+        #expect(traits(view, "quiet") == .traitBold && traits(view, "place") == [])
+        _ = window
+    }
+
+    @Test func typingJoinsTheStyleBesideIt() {
+        let (view, window) = textView("a **quiet** place\nto", selecting: NSRange(location: 7, length: 0))
+        view.insertText("er")
+        #expect(view.markedText == "a **quieter** place\nto")
+        view.selectedRange = NSRange(location: 2, length: 7)
+        view.insertText("loud")
+        #expect(view.markedText == "a **loud** place\nto")
+        view.selectedRange = NSRange(location: 6, length: 0)
+        view.insertText("\u{1F327}")
+        view.insertText("!")
+        #expect(view.markedText == "a **loud\u{1F327}!** place\nto")
+        #expect(traits(view, "!") == .traitBold)
+        _ = window
+    }
+
+    @Test func undoingADeleteKeepsItsStyling() {
+        let (view, window) = textView("a **quiet** place", selecting: NSRange(location: 2, length: 11))
+        view.becomeFirstResponder()
+        view.deleteBackward()
+        #expect(view.markedText == "a ")
+        view.undoManager?.undo()
+        #expect(view.markedText == "a **quiet** place")
+        _ = window
+    }
+
+    @Test func typingUndoesAcrossAStyleChange() async throws {
+        let (view, window) = textView("", selecting: NSRange(location: 0, length: 0))
+        view.becomeFirstResponder()
+        view.insertText("a quiet place")
+        try await Task.sleep(for: .milliseconds(50))
+        view.selectedRange = NSRange(location: 2, length: 5)
         view.toggleItalics(nil)
-        #expect(view.text == "a quiet *place*")
+        try await Task.sleep(for: .milliseconds(50))
+        view.selectedRange = NSRange(location: 13, length: 0)
+        view.insertText(" to write")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(view.markedText == "a *quiet* place to write")
+        var seen: [String] = []
+        while view.undoManager?.canUndo == true, seen.count < 10 {
+            view.undoManager?.undo()
+            seen.append(view.markedText)
+        }
+        #expect(seen == ["a *quiet* place", "a quiet place", ""])
+        while view.undoManager?.canRedo == true { view.undoManager?.redo() }
+        #expect(view.markedText == "a *quiet* place to write")
+        _ = window
+    }
+
+    @Test func settingsKeepTheStyling() {
+        let (view, window) = textView("a **quiet** place", selecting: NSRange(location: 0, length: 0))
+        let settings = freshSettings()
+        settings.fontSize += 4
+        view.apply(settings)
+        #expect(view.markedText == "a **quiet** place")
+        #expect(traits(view, "quiet") == .traitBold)
+        #expect((view.textStorage.attribute(.font, at: 3, effectiveRange: nil) as? UIFont)?.pointSize == settings.fontSize)
+        _ = window
+    }
+
+    @Test func copyOffersMarksAndRichText() throws {
+        let (view, window) = textView("a **quiet** place", selecting: NSRange(location: 2, length: 5))
+        let item = view.pasteboardItem(for: view.selectedRange)
+        #expect(item["public.utf8-plain-text"] as? String == "**quiet**")
+        let data = try #require(item["public.rtf"] as? Data)
+        let rich = try NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)
+        #expect(rich.string == "quiet")
+        #expect((rich.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.fontDescriptor.symbolicTraits.contains(.traitBold) == true)
+        _ = window
+    }
+
+    @Test func pastedMarksBecomeStyling() throws {
+        let (view, window) = textView("so ", selecting: NSRange(location: 3, length: 0))
+        let end = try #require(view.selectedTextRange)
+        _ = view.textPasteConfigurationSupporting(view, performPasteOf: NSAttributedString(
+            string: "a **quiet** place", attributes: [.font: UIFont.boldSystemFont(ofSize: 40)]), to: end)
+        #expect(view.markedText == "so a **quiet** place")
+        #expect(traits(view, "place") == [])
+        #expect(view.selectedRange == NSRange(location: 16, length: 0))
+        view.undoManager?.undo()
+        #expect(view.markedText == "so ")
         _ = window
     }
 

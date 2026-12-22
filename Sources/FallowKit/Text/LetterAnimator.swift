@@ -59,7 +59,10 @@ final class LetterAnimator {
         }
     }
 
-    @objc private func undoManagerChanged(_ notification: Notification) { finishAll() }
+    @objc private func undoManagerChanged(_ notification: Notification) {
+        finishAll()
+        if [.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange].contains(notification.name) { textView.restyle() }
+    }
 
     /// Animates the character just typed at `range`, if it's a visible character.
     func animate(_ range: NSRange) {

@@ -55,30 +55,13 @@ package struct Typesetter {
 
     // MARK: Plain text
 
-    /// Every ASCII punctuation mark but `*`, which Markdown would otherwise read as syntax.
-    private static let notEmphasis = try! NSRegularExpression(pattern: #"[!-)+-/:-@\[-`{-~]"#)
-    /// A `*` between digits, as in `2*3*4`, is multiplication.
-    private static let multiplication = try! NSRegularExpression(pattern: #"(?<=\d)\*(?=\d)"#)
-
-    /// Only `*italic*`, `**bold**` and `***both***`, read by Foundation's Markdown parser, which
-    /// knows how marks pair up even when they touch. Everything else Markdown would read
-    /// (links, code, headings, lists, escapes) is escaped first, so it comes out as typed.
+    /// Only `*italic*`, `**bold**` and `***both***`. Everything else comes out as typed.
     private func emphasized(plain text: String) -> NSAttributedString {
-        let whole = { (text: String) in NSRange(location: 0, length: (text as NSString).length) }
-        var escaped = Self.notEmphasis.stringByReplacingMatches(in: text, range: whole(text), withTemplate: #"\\$0"#)
-        escaped = Self.multiplication.stringByReplacingMatches(in: escaped, range: whole(escaped), withTemplate: #"\\*"#)
-        let options = AttributedString.MarkdownParsingOptions(
-            allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
-            failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: escaped, options: options) else {
-            return NSAttributedString(string: text, attributes: body())
-        }
         let output = NSMutableAttributedString()
-        for run in parsed.runs {
-            let inline = run.inlinePresentationIntent ?? []
+        for run in MarkedText.parse(text) {
             var attributes = body()
-            attributes[.font] = font(bold: inline.contains(.stronglyEmphasized), italic: inline.contains(.emphasized))
-            output.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
+            attributes[.font] = font(bold: run.style.contains(.bold), italic: run.style.contains(.italic))
+            output.append(NSAttributedString(string: run.text, attributes: attributes))
         }
         return output
     }
@@ -162,7 +145,7 @@ package struct Typesetter {
 extension PlatformFont {
     /// The system font in a writing font's design (New York, SF Pro or SF Mono). Italic is
     /// added to the traits it has, so bold italic stays bold.
-    static func fallow(size: CGFloat, bold: Bool, italic: Bool, design style: FontStyle) -> PlatformFont {
+    package static func fallow(size: CGFloat, bold: Bool, italic: Bool, design style: FontStyle) -> PlatformFont {
         let base = systemFont(ofSize: size, weight: bold ? .bold : .regular)
         #if os(macOS)
         let design: NSFontDescriptor.SystemDesign = style == .serif ? .serif : style == .mono ? .monospaced : .default
