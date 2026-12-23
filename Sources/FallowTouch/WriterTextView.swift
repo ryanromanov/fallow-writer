@@ -2,7 +2,7 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// The writing surface. Bold and italic (⌘B and ⌘I, and the edit menu's Format items) are real
+/// The writing surface. Bold and italic (⌘B and ⌘I, and the menu over the text) are real
 /// styling on the page and Markdown's marks in the file, as on the Mac; the other text styles are off.
 final class WriterTextView: UITextView, UITextPasteDelegate, UITextDragDelegate {
     /// How plain, bold and italic text look, from the settings.
@@ -132,6 +132,22 @@ final class WriterTextView: UITextView, UITextPasteDelegate, UITextDragDelegate 
         styles.set(emphasis.style, on: on, in: text, range: NSRange(location: 0, length: text.length))
         guard replace(range, with: text, selecting: range) else { return }
         undoManager?.setActionName(emphasis.title)
+    }
+
+    /// The menu over the text, with Bold and Italic after Cut, Copy and Paste. The system adds its
+    /// own only to text views that take every kind of formatting. With nothing selected, they're
+    /// for what's typed next.
+    func editMenu(adding suggested: [UIMenuElement]) -> UIMenu {
+        guard isEditable, markedTextRange == nil else { return UIMenu(children: suggested) }
+        let items = [(Emphasis.bold, "bold"), (.italic, "italic")].map { emphasis, symbol in
+            UIAction(title: emphasis.title, image: UIImage(systemName: symbol), state: isOn(emphasis) ? .on : .off) { [weak self] _ in
+                self?.toggle(emphasis)
+            }
+        }
+        var children = suggested
+        let edit = children.firstIndex { ($0 as? UIMenu)?.identifier == .standardEdit }
+        children.insert(UIMenu(options: .displayInline, children: items), at: edit.map { $0 + 1 } ?? 0)
+        return UIMenu(children: children)
     }
 
     /// Turns marks into emphasis as the last `*` of a pair is typed. Undo brings the marks back.

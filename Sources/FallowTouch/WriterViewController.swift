@@ -309,6 +309,11 @@ public final class WriterViewController: UIViewController, UITextViewDelegate, U
         }
     }
 
+    public func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+                         suggestedActions: [UIMenuElement]) -> UIMenu? {
+        self.textView.editMenu(adding: suggestedActions)
+    }
+
     // MARK: Controls
 
     @objc private func touched() { fader.show() }

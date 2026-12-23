@@ -187,6 +187,46 @@ import Testing
         _ = window
     }
 
+    /// Without a keyboard attached, the menu over the text is the only way to Bold and Italic.
+    @Test func theMenuOverTheTextHasBoldAndItalic() throws {
+        let (view, window) = textView("a quiet place", selecting: NSRange(location: 2, length: 5))
+        let suggested = [UIMenu(identifier: .standardEdit), UIMenu(identifier: .lookup)]
+        func items() -> [UIAction] {
+            view.editMenu(adding: suggested).children.compactMap { $0 as? UIMenu }.flatMap(\.children).compactMap { $0 as? UIAction }
+        }
+        let menu = view.editMenu(adding: suggested)
+        #expect(menu.children.count == 3)
+        #expect((menu.children.first as? UIMenu)?.identifier == .standardEdit)
+        #expect(items().map(\.title) == ["Bold", "Italic"])
+        #expect(items().allSatisfy { $0.state == .off })
+
+        try #require(items().last).performWithSender(nil, target: nil)
+        #expect(view.markedText == "a *quiet* place")
+        #expect(items().map(\.state) == [.off, .on])
+
+        // With nothing selected, it's for what's typed next.
+        view.selectedRange = NSRange(location: 13, length: 0)
+        try #require(items().first).performWithSender(nil, target: nil)
+        view.insertText("s")
+        #expect(view.markedText == "a *quiet* place**s**")
+
+        view.isEditable = false
+        #expect(items().isEmpty)
+        _ = window
+    }
+
+    /// The writing screen puts them there.
+    @Test func theWritingScreenOffersBoldAndItalic() throws {
+        let controller = WriterViewController(settings: freshSettings(), hintDefaults: quietHintDefaults())
+        let window = onScreen(controller.view)
+        controller.textView.isEditable = true
+        let delegate = try #require(controller.textView.delegate)
+        let menu = delegate.textView?(controller.textView, editMenuForTextIn: NSRange(location: 0, length: 0), suggestedActions: [])
+        let titles = (menu?.children.first as? UIMenu)?.children.map(\.title)
+        #expect(titles == ["Bold", "Italic"])
+        _ = window
+    }
+
     @Test func noUnderlineButtonShows() {
         let (view, window) = textView("text", selecting: NSRange(location: 0, length: 0))
         view.hideUnderlineButton()
